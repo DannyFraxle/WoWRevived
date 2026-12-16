@@ -109,9 +109,6 @@ namespace wow
             bool mat = false;
             bool selectionKeys = true;  // [Modern] "Selection keys": Ctrl + digit keeps a selection, the digit brings it back, Shift adds to it
             bool walkAbout = false;
-            // (round 632) walk about's held keys as [Keys] has them (FrontEnd::WalkKeyHeld): is the key down that acts as
-            // this game key; unset, the game key itself
-            std::function<bool(int gameKey)> walkKeyHeld;
             // (round 549, the owner) riding: [Modern] "Ride view" 0 first person, 1 third person (behind and above it);
             // "Martian HUD layout" 0-3 (the corner pieces' arrangements, H while riding); "Martian HUD sight" 0 the
             // small cross, 1 the HUD's two middle pieces round the middle, 2 the same at twice the size
@@ -158,6 +155,12 @@ namespace wow
             bool riderModels = true;    // (round 580) the rider drawn as its model under (on) its carrier; false, round 573's icon
             uint16_t date[6] = {};      // (round 551) the war map's date as the battle starts (its DtTm words), for the replay clock
             int walkDrawing = 3;    // [Modern] "Walk about drawing": 0 the cut-outs (326), 1 in 3D (545), 2 units as models (546), 3 buildings too (547)
+            // (V034-PLAN.md 4.3, the GPU's drawing, step 1) [Modern] "Walk about GPU": the 3D view drawn through SDL_GPU
+            // (Vulkan, else D3D12; platform/Gpu3D.h), the same picture as the software's; 0 the software alone
+            bool walkGpu = false;
+            bool battle3D = false;          // [Modern] "3D Battleview": each battle opens in the 3D view, running, fog of war kept
+            int lens3D = 8;                 // [Modern] "3D lens": the 3D view from above's lens, degrees across (8: as the battle's own view; 70 the old wide one)
+            bool middleTurn3D = true;       // [Modern] "3D middle mouse rotation": the middle button held turns and tilts the 3D view from above
             // (round 497, V034-PLAN.md 2.10) [Modern] "Placement hologram": a building placed from the Build List
             // is shown as its own model in light green (red where it can't go) inside the original's outline
             bool placeHologram = false;
@@ -261,6 +264,9 @@ namespace wow
             // (<save>.sceneryNN), and where a change to it is written
             std::vector<PlacedObject> placedScenery;
             std::function<void(const std::vector<PlacedObject>&)> sceneryPlaced;
+            // (MODERN, the map edit panel) the map's own scenery as the panel changed it, kept as <save>.mapeditNN
+            std::vector<MapEditRecord> mapEdits;
+            std::function<void(const std::vector<MapEditRecord>&)> mapEdited;
             int stripWidth[2] = { 16, 14 };     // (round 561) [Editor] "Road brush width", "Railway brush width" (picture pixels)
             bool stripCurves = true;            // (round 561) [Editor] "Road brush curves": 1 curved, 0 straight (Ctrl+L / Ctrl+K)
             std::function<void(bool)> stripCurvesChanged;
@@ -335,7 +341,6 @@ namespace wow
         int ViewH() const { return viewH; }
         int ScrollY() const { return scrollY; }
         void ScrollTo(int x, int y);
-        bool ScrollBy(int dx, int dy) override { if (walk.on) return false; ScrollTo(scrollX + dx, scrollY + dy); return true; }
 
     private:
         Setup setup;
@@ -369,7 +374,11 @@ namespace wow
                       int circle = -1;      // circle: the tree circle (circles' index) a tree is a child of
                       bool tree = false;    // +0xB8 bit 2, from the type it was made as (PlacedObject::tree)
                       int keyX = -1, keyY = -1;  // (round 581) its place as the .nsb's loading put it, -1 for anything else
-                      bool fell = false; }; // (round 581) destroyed (0x80A0), or left out as fallen before
+                      bool fell = false;    // (round 581) destroyed (0x80A0), or left out as fallen before
+                      // (MODERN, the map edit panel) the type the loading made it as (keyX / keyY its place then), and
+                      // the degrees it's turned and the type the 3D views draw for it (PlacedObject::heading, look)
+                      int keyType = 0, heading = 0, look = 0;
+                      int pitch = 0, bank = 0; };     // (the map edit panel: tipped forward, and sideways, the roll; PlacedObject's)
         // The tree circles (0xCF-0xD4, 0x48F330): objects of the scenery list with no picture, their trees their
         // children. One taken out (vt+0x78, 0x4895A0, by a building starting over it) takes its trees with it.
         // A circle is in the world's grid (its vt+0x40, 0x48AA80, as it's loaded), its trees aren't (a child with
@@ -566,16 +575,6 @@ namespace wow
                       // (round 605) a post whose wires back were cut (0x48B630: +0xC0 bit 2 cleared, so it can't be
                       // crushed any more)
                       bool wireCut = false;
-                      // (round 628) a Martian post's power (0x48C650, +0xE8: bit 0 electric, types 465-467; bit 3
-                      // primed, its lines just rebuilt by 0x48B700; +0x100 the word counting down to the next spark):
-                      // dead once a spark finds no Power Plant in the battle (dword_59E174 0), so its wires are gone
-                      // and it can't be crushed (+0xE8 / +0xC0 bit 2 cleared); the wire a spark blinked (-1 none)
-                      bool powerPrimed = false, powerDead = false, wiresHidden = false;
-                      // (round 628) the route's end it was going to when the map was last left (BattleGroup::goals)
-                      bool hasGoal = false;
-                      float goalX = 0, goalY = 0;
-                      int16_t powerTimer = 0;
-                      int flashWire = -1;
                       bool dieQuietly = false;  // its dieAt is a quiet one (vt+0x78 0x495BB0: no explosion)
                       bool editorMoved = false; // (round 461) a building the editor moved: its place goes back to the save
                       int riders = 0;       // (round 573) the battle units aboard it (a carrier), in `aboard`
@@ -792,6 +791,7 @@ namespace wow
         int fractalAt = 0;      // (round 378) the fractal F stamps, of fractal::Templates()
         void RebuildGround();
         Terrain editTerrain;
+        std::optional<Terrain> editOriginal;   // (MODERN, the map edit panel) the map's ground before any edit
         std::optional<landmaker::Ground> editGround;
         int editGroundTop = 0;
         // the war map objects that have left by each sector this battle (dword_4F86B8 land, dword_4F76F0 boats: the
@@ -1078,6 +1078,7 @@ namespace wow
         bool nodesShown = false;                                 // (round 411) I in the editor hides and shows them
         void RecomputeGroup(int group);                     // 0x800F -> 0x4802E0 when its members change
         bool dragging = false, boxActive = false;
+        bool boxIn3D = false;                               // (the 3D view's box: its units by WalkUnitScreen)
         int dragX0 = 0, dragY0 = 0, dragX1 = 0, dragY1 = 0;
         uint32_t boxInner = 0;                              // dword_4DAFB8
         bool UnitScreen(const Unit& u, int& sx, int& sy) const;
@@ -1180,6 +1181,12 @@ namespace wow
         bool PlayingBack() const { return playingBack; }
         // (update 310, docs/SKIRMISH.md "The editor") the side the player orders and sees, switched (only in the editor)
         bool EditorOn() const { return setup.editor; }     // (round 385: its keys bound by the Keys screen)
+        // MODERN (docs/BATTLEMAP.md "The map edit panel") the battle map editor's panel at the side (Y): its tools for
+        // the scenery, the units and the ground; the mouse wheel sizes its brush or turns the selected object
+        bool MapEditOn() const { return mapEdit.on; }
+        void SetLens3D(int degrees) { setup.lens3D = std::clamp(degrees, 2, 90); walk.frame.clear(); }     // [Modern] "3D lens", from the options
+        void SetMiddleTurn3D(bool on) { setup.middleTurn3D = on; if (!on) walk.turning = false; }        // [Modern] "3D middle mouse rotation"
+        bool MapEditWheel(int steps);
         // (round 480, V034-PLAN.md 1.7f) the editor's pause: Space holds the battle while the map is edited; orders given
         // meanwhile wait and are carried out on the first tick it runs again, as orders always are (so a record of it
         // plays back the same)
@@ -1281,6 +1288,95 @@ namespace wow
         bool EditorDragStart(int x, int y, bool alone);
         void EditorDragDrop(bool cancel = false);   // (round 463: cancel puts it all back)
         void EditorDragUndo();          // the type's model cut out (CutOut), empty when none of it is on the map
+        // MODERN (docs/BATTLEMAP.md "The map edit panel", battlemap/MapEdit.cpp) the map edit panel: Select (an object
+        // picked, moved, turned, replaced, given another look in 3D, taken away), Add (a scenery type set down),
+        // Height (the ground raised, lowered, flattened, smoothed, made water or land with a sized brush) and Paint
+        // (the ground's picture laid from a sample, or the kind of ground: impassable, no building, plain land)
+        enum MapEditTab { MeSelect, MeAdd, MeHeight, MePaint, MeTabs };
+        struct MapEditPanel
+        {
+            bool on = false;
+            int tab = MeSelect;
+            int selUnit = -1;                   // the selected vehicle's or building's id
+            int selProp = -1;                   // the selected scenery (props' index)
+            int list = 0;                       // the type list shown: 0 none, 1 Add, 2 Replace, 3 3D look
+            bool allTypes = false;              // every scenery type, not only those the game's maps use
+            int page = 0;
+            int heightTool = 0;                 // raise, lower, flatten, smooth, water, land
+            int paintTool = 0;                  // texture, impassable, no building, plain land
+            int radius = 5;                     // cells (x 12 picture pixels for the texture)
+            int strength = 6;
+            std::vector<std::pair<int, int>> samples;   // the ground picture's points picked for the texture
+            int sample = -1;
+            bool picking = false;               // the next press on the land picks a sample
+            bool down = false, moved = false;   // a press on the land, and whether it has moved the object
+            int downX = 0, downY = 0;           // its view point
+            float grabX = 0, grabY = 0;         // the object's point less the ground's under the press
+            float wasX = 0, wasY = 0;
+            std::optional<std::pair<int, int>> strokeFrom;  // the texture stroke's first dab (picture)
+            int lastDabX = -100000, lastDabY = 0, flattenTo = -1, rebuildIn = 0;
+            bool strokeChanged = false;
+            bool loading = false;               // ApplyMapEdits at work: nothing written back
+            std::map<const IsoModel*, IndexedImage> pictures;   // each model's picture, for picking by its pixels
+            std::string note;                   // a line at the panel's foot, for a few seconds
+            int noteTicks = 0;
+            // what the 3D view was made from (MapEditWalkTick): the ground's signature, each prop's; and the world's
+            // rectangle the brush has touched since (only that much of the 3D view's ground made again)
+            uint64_t walkGround = 0;
+            std::vector<uint64_t> walkProps;
+            bool dirty = false;
+            bool walkPoint = false;             // the 3D view's mouse on the ground: the world's point (the battle's view's point for it moves as the ground's raised)
+            int walkX = 0, walkY = 0;
+            int dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = 0, dirtyY1 = 0;
+        };
+        MapEditPanel mapEdit;
+        struct MapEditButton { Rect r; int action = 0, param = 0; std::string text; bool lit = false, label = false; };
+        Rect MapEditRect() const;
+        std::vector<MapEditButton> MapEditLayout() const;
+        void DrawMapEdit(Canvas& canvas) const;         // the panel (the HUD's space)
+        void DrawMapEditLand(Canvas& canvas) const;     // the selection's ring, the brush (the land's)
+        bool MapEditMouse(int px, int py, bool down, bool onLand = false);   // a press or a release: true when the panel took it (onLand: a point on the land, not the panel)
+        bool MapEditWalkMouse(int px, int py, bool down);      // the same in the 3D view (the mouse as it is there)
+        bool MapEditWalkMove(int px, int py);
+        void MapEditWalkTick();                         // the 3D view made again after an edit
+        uint64_t MapEditSignature(bool ground) const;
+        bool WalkPickObject(int px, int py, int& prop, int& unitId) const;    // the 3D view: scenery or a building or vehicle under the mouse
+        void DrawMapEditWalk(Canvas& canvas) const;     // the selection's ring and the brush in the 3D view
+        bool MapEditWalkGround(int px, int py);         // the ground under the 3D view's mouse kept as the world's point (walkX, walkY), the mouse made the battle's view's point for it
+        void MapEditWalkMouseAgain();                  // the battle's view's point for it again (the view scrolled there)
+        void MapEditWalkUpdate();                      // the 3D view brought up to the edits made
+        std::vector<uint64_t> MapEditPropSignatures() const;
+        void WalkPropsAgain(const std::vector<uint8_t>& redo);         // (Walk.cpp) these props' pictures and faces made again
+        void WalkGroundRegion(int x0, int y0, int x1, int y1);      // (Walk.cpp) the ground's heights and picture there taken again
+        void MapEditMove();
+        void MapEditTick();
+        void MapEditToggle();
+        void MapEditAction(int action, int param);
+        void MapEditSelectAt(int vx, int vy);
+        void MapEditDab(int vx, int vy);
+        std::pair<int, int> MapEditPicturePoint(int vx, int vy) const;
+        std::pair<int, int> MapEditWorld(int vx, int vy) const;    // the world's point under a view point (in the 3D view, its mouse's on the ground)     // the ground picture's point under a view point
+        void MapEditStrokeEnd();
+        void MapEditNote(std::string text);
+        std::vector<int> MapEditTypes() const;
+        std::string MapEditTypeName(int type) const;
+        bool MapEditDrawable(int type) const;
+        Unit* MapEditUnit();
+        // a prop made again as `type`, turned and given a look (its place kept with the sector); its new index
+        int MapEditRemake(size_t prop, int type, float x, float y, int heading, int look);     // (its height, pitch and roll kept)
+        int MapEditRemake(size_t prop, int type, float x, float y, float z, int heading, int pitch, int bank, int look);
+        void MapEditPose(int axis, int step);            // the selection moved (x, y, z) or turned (yaw, pitch, roll) a step
+        void MapEditKeep(size_t prop);                  // its place, type, heading and look kept with the sector
+        void MapEditRemove(size_t prop);
+        void ApplyMapEdits();                           // as the battle map is made: the sector's records
+        // a scenery model by its graphics type, turned `heading` degrees (its own model at 0; turned ones are made
+        // the first time they're asked for, TurnIob, under TurnedKey), or nullptr when it has nothing to draw
+        IsoModel* SceneryModel(int gtype, int heading, int pitch = 0, int bank = 0);
+        std::map<std::array<int, 4>, int> orientedKeys;  // a model tipped (pitch, bank) as well: its key in models (OrientedKey | a count)
+        static constexpr int OrientedKey = 0x10000000;
+        static constexpr int TurnedModelKey = 0x20000000;
+        static int TurnedKey(int gtype, int heading) { return TurnedModelKey | (gtype << 9) | heading; }
+        std::map<int, IobMesh> turnedMeshes;            // the turned models' meshes, for Walk about
         static constexpr int HoloW = 200, HoloH = 200;
         bool HoloPoint(int& wx, int& wy) const;
         bool HoloOk(int wx, int wy) const;
@@ -1358,8 +1454,6 @@ namespace wow
         void LayFence(size_t index);                            // vt+0x24 0x48D800 and the start 0x4989F0
         void PostGone(const Unit& post);                        // the fence's vt+0x50 (0x48DAA0)
         void DrawWires(Canvas& canvas) const;                   // the posts' lines (0x48B700)
-        void PostPowerTick(Unit& u);                            // (round 628) a Martian post's spark and power (0x48C650)
-        int PowerPlants() const;                                // (round 628) dword_59E174: the finished Power Plants (0x77)
         mutable int lastCursor = 0;         // the cursor last set (kept where the game sets none)              // the row opened out (0x433330 with the hovered item's command)
         bool PopupShown(size_t i) const { return popup[i].col == 0 || popup[i].row == popupOpenRow; }
         void LayOutPopup(int x, int y);
@@ -1461,8 +1555,7 @@ namespace wow
         const std::vector<std::pair<int, int>>& DeadUnits() const { return deadUnits; }   // each unit destroyed: its war map object and slot
         // every battle unit still standing as the battle leaves it: its war map object, which of the object's
         // units it is, and its health, to go back into the object (+0xC4 is saved with each, 0x489F30)
-        struct UnitHealth { int ref, slot, health; float x = 0, y = 0; bool vehicle = false;
-                            bool goal = false; float gx = 0, gy = 0; };    // (round 628) its route's end, still going
+        struct UnitHealth { int ref, slot, health; float x = 0, y = 0; bool vehicle = false; };
         std::vector<UnitHealth> UnitHealths() const;
         // The war map objects that left by a reinforcement point, and the sector each went to
         std::vector<std::pair<int, int>> RetreatedRefs() const;
@@ -1517,7 +1610,7 @@ namespace wow
         {
             bool on = false, fly = false;
             float x = 0, y = 0, eye = 120, angle = 0, pitch = 0;    // world units; degrees; screen rows
-            int texW = 0, texH = 0;                                 // the picture's grid, a texel every Step world units
+            int texW = 0, texH = 0;                                 // the picture's grid, a texel every world unit
             std::vector<uint32_t> ground;                           // the ground's colour at each texel
             std::vector<int16_t> height;                            // and its height
             std::vector<int32_t> spanAt;                            // the texel's span (an object standing there), -1 none
@@ -1528,25 +1621,104 @@ namespace wow
             // 270 the original's way, up the map); x, y, eye, angle and the horizon follow from these each frame
             bool orbit = false;
             float fx = 0, fy = 0, dist = 700, tilt = 44;
+            // (the owner: "prevent middle mouse tilting and rotating from doing random crazy things with the camera
+            // height") the point looked at's height over the ground under it (OrbitZ): the middle button's turn and
+            // tilt keep the camera rigid round their pivot, so the point looked at isn't on the ground there; panning
+            // eases it back to the ground (OrbitSettle)
+            float fzOff = 0;
             // (round 545) the 3D drawing: each standing thing's own picture (drawn alone, cropped), its point on the
             // ground at (ax, ay) in it; and the last picture made, kept while the camera stays put
-            struct Sprite { float x = 0, y = 0, z = 0; int w = 0, h = 0, ax = 0, ay = 0; std::vector<uint32_t> px; bool half = false; int unit = -1; };
+            // crossed (the owner: the polish, trees): a piece of scenery's picture stood twice, upright, crossed at its
+            // point along the world's two axes, not turned to the camera
+            // (the owner: "fences and objects drastically shift positions") key: what it is, kept however the units'
+            // list shifts as one goes (WalkKeys: its unit's id; an effect's 1 << 32 | serial), the frames between two
+            // remakings paired by it; prop: the prop it was made for (a static one), so one going takes only its own
+            struct Sprite { float x = 0, y = 0, z = 0; int w = 0, h = 0, ax = 0, ay = 0; std::vector<uint32_t> px; bool half = false; int unit = -1;
+                            bool crossed = false; int64_t key = -1; int prop = -1;
+                            r3d::Order order; bool ordered = false; };     // (WalkOrders) its object's place in the battle's order
+            // a crossed picture's two upright quads, four triangles (WalkCrossed)
+            static void WalkCrossed(const Sprite& sp, r3d::Vertex out[4][3]);
+            static constexpr double CrossedBias = 4.0;      // (a little toward the camera: its foot not lost in the ground)
             std::vector<Sprite> sprites;
             // (round 546) the machines and tripods as their models: each face posed in the world, its texture in its
             // WOF's atlas through its shade table (levels: each table's level pointers, kept while walking)
             // kind (round 548): 0 a model's own, 1 a building's back mirrored, 2 a wall closing it, 3 a texture pack's
-            struct ModelFace { r3d::Vertex v[3]; r3d::Indexed tex; double bias = 0; int kind = 0; int unit = -1; };
+            struct ModelFace { r3d::Vertex v[3]; r3d::Indexed tex; double bias = 0; int kind = 0; int unit = -1; int id = -1; int64_t key = -1; int prop = -1;
+                               r3d::Order order; bool ordered = false;
+                               // (a box's: WalkLitPicture) the picture as the battle drew it, lit, used for tex
+                               const std::vector<uint32_t>* lit = nullptr; int litW = 0, litH = 0; };
             std::vector<ModelFace> faces;
             std::map<const ShadeTable*, std::vector<const uint32_t*>> levels;
             // (round 547) the buildings' meshes, one for each model (fitted to its picture, or the pack's OBJ)
             std::map<const void*, IobMesh> iobMeshes;
+            std::map<const void*, std::string> iobSource;  // (WOWENGINE_WALK_ALIGN's log) what each mesh was made from
+            // (WalkLitPicture) the box buildings' pictures as the battle draws them, by model, shade table and lights:
+            // the props' kept with the meshes, the units' made again with them (litDynamic, while WalkUnits runs)
+            using LitKey = std::tuple<const void*, const void*, std::vector<uint8_t>>;
+            std::map<LitKey, std::vector<uint32_t>> litStatic, litDynamic;
+            bool litUnits = false;
+            std::set<std::tuple<const void*, int, int>> alignLogged;    // (and each building logged once: model, point)
+            mutable bool orderChecked = false;                          // (WalkOrderCheck) done for this 3D view
+            mutable std::vector<std::pair<int, int>> orderWrong;        // its screen points drawn the other way round
             mutable std::vector<uint32_t> frame;
             mutable float frameKey[7] = {};
+            // (V034-PLAN.md 4.3) the pictures' generations, so the GPU sends them again (platform/Gpu3D.h): the
+            // ground's and the props' (Static), raised when they're made again; the units' and effects' (Dynamic),
+            // raised whenever the scene is made again
+            uint64_t gpuStaticGen = 1, gpuDynamicGen = 1;
+            uint64_t captureNs = 0;     // (WOWENGINE_WALK_TIME) the units' pictures' time in the last remaking
+            // (step 2, the owner: "dont speed anything up just interpolate to fit the fps") with the window the GPU's,
+            // the running battle's units made again every `every` updates, so the remaking takes no more than a
+            // quarter of each second, and the frames between drawn between the last two remakings; `since` the
+            // updates since the last; `cost` its time, averaged (ms)
+            int every = 1, since = 0;
+            double cost = 0;
+            // (step 2) where the units and effects were at the update before (their pictures' points, their faces'
+            // corners, by unit in order), and the camera's pose then: the frames between two updates drawn between
+            struct Was { int64_t unit = -1; float p[9] = {}; int id = -1; };      // (unit: the key, Sprite::key)
+            std::vector<Was> wasSprites, wasFaces;
+            // (the owner: "draw the fences as 3D models") a laser fence's wires between its posts, as the battle
+            // draws them (DrawWires): each two thin crossed strips, a triangle at a time, flat in the wire's colour
+            struct Wire { r3d::Vertex v[3]; uint32_t colour = 0; float ax = 0, ay = 0; r3d::Order order; };
+            std::vector<Wire> wires;
+            // the 3D view's left button box (WalkBoxButton): pressed at box0, the mouse at box1, a box once it's moved
+            bool boxDown = false, boxing = false, boxReplay = false;
+            int mousePx = -1, mousePy = -1;     // (the owner: edge scrolling) the mouse on the picture, -1 none yet
+            // (the owner: the middle button held turns the view round the point under the mouse) the turn's pivot and
+            // the mouse where it last was
+            bool turning = false;
+            double pivotX = 0, pivotY = 0, pivotZ = 0;
+            int turnPx = 0, turnPy = 0;
+            float turnWx = 0, turnWy = 0;     // (the window's pixels the turn began at: the mouse is put back there)
+            int box0x = 0, box0y = 0, box1x = 0, box1y = 0;
+            // (the owner: the ground darkened where unseen, and changed where the battle changes it) each landscape
+            // vertex's brightness against the ground's capture, 128 the same: its level now (its light less the
+            // scorch, the fog's dimming in the 3D Battleview, as the battle's view works it out) over its level then
+            std::vector<uint32_t> shade;       // (r3d::Texture::shade: two words a vertex)
+            std::vector<uint8_t> shadeFrom;     // each vertex's level at the capture
+            std::vector<uint64_t> shadeFits;    // the table's change from one level to another, fitted (64 x 64, 0 not yet)
+            uint64_t shadeGen = 0;
+            mutable uint64_t shadeSent = 0;
+            // (the owner: "make the shadows move smoothly with the units") the units' shadows: their shadow parts (the
+            // battle's own, "Show vehicle shadows") as faces lying on the ground, drawn darkening what's under them
+            // once (r3d::Painter::Shadow), between where they were and are as the units are
+            // (the owner: "Shadows are hard edged squares") a shadow's picture is its atlas's texels each the darkness
+            // dat\b16.hsh's row for it gives (the battle's shadow span), grey, kept by the atlas's bytes
+            struct ShadowFace { r3d::Vertex v[3]; r3d::Texture tex; int unit = -1; int64_t key = -1; };
+            std::vector<ShadowFace> shadowFaces;
+            std::vector<Was> wasShadows;
+            std::map<uint64_t, std::vector<uint32_t>> shadowPics;
+            static constexpr double ShadowBias = 6.0;      // (toward the camera: lying on the ground's coarser mesh)
+            // (the owner: night and explosion lighting) the battle's lights as the models see them, taken at each
+            // making of the models (WalkSprites, WalkRefresh)
+            std::vector<WofInstance::PointSource> faceLights;     // (the GPU's copy, sent as it's drawn)
             // (round 547, the owner: "make sure the transition is all seamless between walking, rotate and original
             // view modes") the camera as a point looked at, the way it looks, its lens and the size things are there
             // (pixels a world unit); the glides between the views blend two of these
             struct Pose { double tx = 0, ty = 0, tz = 0, yaw = 270, pitch = 45, fov = 70, scale = 1; };
             mutable Pose lastPose;                  // as last drawn
+            Pose prevPose;                          // (step 2) the pose at the update before, the frames between drawn between
+            bool prevPoseValid = false;
             mutable int lastW = 0, lastH = 0;       // the picture it was drawn in
             Pose glideFrom;
             bool glideFromOriginal = false;         // from the battle's own view round (entryX, entryY)
@@ -1558,6 +1730,8 @@ namespace wow
             // the flying effects made again each update, the buildings and scenery kept (made again when one goes);
             // watching (C): the view from above following the fighting by itself, slowly turning
             bool running = false, watching = false;
+            bool battleview = false;        // ("3D Battleview") the 3D view as the battle's own: running, the fog of war kept
+            bool battleviewStarted = false; // its first opening begun (once a battle)
             bool watchStarted = false;      // (round 551) setup.watch3D's watching begun (once a battle)
             bool missing = false;           // (round 548, 4.2: L) what's still a picture or made up, tinted
             // (round 549, 4.6) riding a unit: its index and id, the eye's height over the ground (its model's top), the
@@ -1585,9 +1759,10 @@ namespace wow
             std::map<std::string, int> pictures;    // what's drawn as a picture, by name, for the checklist
             size_t staticSprites = 0, staticFaces = 0;      // the props' pictures and faces, first in each list
             int propsAlive = 0;
+            std::vector<uint8_t> propAlive;     // (each prop's alive as the props were last made: one gone taken out alone)
             std::map<std::tuple<int, int, const uint32_t*, bool>, Sprite> effectPics;   // by sprite, frame, colours, see-through
             static constexpr int BoxW = 320, BoxH = 384;
-            static constexpr int Step = 2;
+            static constexpr int Step = 1;      // (a texel every world unit: the ground texture as sharp as the capture)
         } walk;
         mutable bool captureGroundOnly = false, capturing = false;  // DrawLand for the walk's pictures
         mutable int captureUnit = -1;       // (round 364) CutOut: only this unit drawn (with its parts)
@@ -1598,8 +1773,13 @@ namespace wow
         void CaptureAlone(int x, int y, int w, int h, std::vector<uint32_t>& full, std::vector<uint32_t>& bare);
         void WalkSprites();                 // the 3D drawing's pictures, one a standing thing
         // (round 548) its parts: the props (kept), the units and the flying effects (made again while it runs)
-        void WalkProps(std::vector<uint32_t>& full, std::vector<uint32_t>& bare);
+        void WalkProps(std::vector<uint32_t>& full, std::vector<uint32_t>& bare, const std::vector<uint8_t>* only = nullptr);
         void WalkUnits(std::vector<uint32_t>& full, std::vector<uint32_t>& bare);
+        void WalkKeys();                    // the units' sprites, faces and shadows keyed by their units' ids (Sprite::key)
+        // (the owner: "the keyboard scroll is also glitchy") a moving key that's held down, which WalkUpdate moves by
+        // smoothly each update: its press (and the system's repeats of it) no longer also jump a whole step. A
+        // script's keys aren't held, so they still step.
+        static bool WalkKeyHeld(int key, bool orbit);
         void WalkKeep(float x, float y, const std::vector<uint32_t>& full, const std::vector<uint32_t>& bare);
         void WalkEffects();
         void WalkRefresh();
@@ -1610,6 +1790,13 @@ namespace wow
         // one), and the mouse made the battle view's there (the view scrolled to it when a button's pressed), so
         // selecting and ordering work as in the battle's own view
         bool WalkPick(int px, int py, double& wx, double& wy, int* unit = nullptr, bool groundOnly = false) const;
+        bool WalkTurnDrag(int px, int py, bool held);
+    public:
+        // a menu is drawn over the next frame: the 3D view is drawn into the picture (the menu's see-through parts mix
+        // with it) and not left to show through the Key colour, which they'd tint
+        void MenuOverNext() const { walkUnderMenu = true; }
+        mutable bool walkUnderMenu = false;     // (the owner: the Escape menu bright green) set by the front end, taken by the draw
+    private:     // (the middle button from above: true while it turns)
         void WalkRide();                    // (round 549) R: into the selected unit (or the one in the sight), or out
         void WalkRideKey(int forward, int turn, bool fire);
         void WalkRideUpdate();
@@ -1631,10 +1818,66 @@ namespace wow
         void WalkToMinimap(int hx, int hy);
         void WalkWatching(bool on);
         void DrawWalk3D(Canvas& canvas) const;
+        // the 3D scene drawn by a painter (the software's, or the GPU's step 1) from a camera (round 545)
+        void PaintWalk(r3d::Painter& target, const r3d::Camera& cam, const Walk::Pose& pose) const;
+        // (the owner: the nearer drawn over the further, buildings and units alike) an object's place in the battle's
+        // drawing order (r3d::Order): its x and its key, its foot; WalkOrders: every sprite and face not given one,
+        // from its unit's or prop's objects (else its own point)
+        r3d::Order WalkOrderOf(const ViewObject& o) const;
+        void WalkOrders();
+        // a box building's picture as the battle draws it (its patches at its lights, dithered as the battle's),
+        // 0 see-through, the cracks filled as IobMesh's picture's
+        const std::vector<uint32_t>* WalkLitPicture(const ViewObject& o, const IobMesh& mesh, const ShadeTable& shade,
+                                                    const std::vector<uint8_t>& lights);
+        bool WalkShows(int unit) const;
+        bool WalkLive() const;              // (step 2) drawn through the GPU's own window, at the monitor's rate
+        // (V034-PLAN.md 4.3, the owner: "do the drag box") the left button's box in the 3D view: a press on the field
+        // held back until it's a click (let go within 4 pixels: the press and the release go on as a click there)
+        // or a box (moved further: the player's units seen inside it selected, as the battle's own box)
+        bool WalkBoxButton(int px, int py, bool down, std::optional<Command>& out);
+        bool WalkBoxMove(int px, int py);
+        bool WalkUnitScreen(const Unit& u, int& sx, int& sy) const;     // where the 3D view shows it (false: not in front)
+        void DrawDragBox(Canvas& canvas, int l, int t, int r, int b) const;
+        void WalkWires();                   // the laser fences' wires in 3D (walk.wires)
+        void WalkBeams();                   // the guns' firing (heat rays, lasers, streams) in 3D, as BuildBeams has it
+        void WalkShade(bool capture);       // walk.shade worked out again (capture: the levels it's against too)
+        void WalkShadows();                 // walk.shadowFaces made again from the units' shadow parts
+        void WalkSky(uint32_t& top, uint32_t& haze) const;  // the sky's colours at the battle's hour
+        // the battle's lights as the models see them, and an IOB object's levels lit by them (the battle's own
+        // drawing and the 3D view's alike)
+        std::vector<WofInstance::PointSource> FaceLights() const;
+        const std::vector<uint8_t>& IsoLit(const ViewObject& o, const std::vector<WofInstance::PointSource>& faceLights, std::vector<uint8_t>& lit) const;
+        r3d::Texture WalkGroundTexture() const;   // the ground's picture, its shade map with it     // a unit's pictures and faces drawn (not the one ridden, seen from inside)
         void WalkModels(int unit);          // (round 546) a unit's WOF parts as faces for the 3D drawing
         // (round 547) a building's model as its mesh: the faces added; false (nothing added) if it has none
         const IobMesh* WalkIobMesh(const IsoModel* im);
         bool WalkIob(const ViewObject& o);
+        // (the owner: buildings not lined up with the battle's view) where the 3D view stands a building's mesh, and
+        // how far its picture's corners land from the 2D picture's pixels in the battle's flat projection
+        // (WOWENGINE_WALK_ALIGN: logged as the 3D view is made, and drawn over the battle's view, DrawWalkAlign)
+        struct WalkAlignment
+        {
+            double meanX = 0, meanY = 0;    // the corners' average miss, screen pixels (3D less 2D)
+            double footX = 0, footY = 0;    // of which the foot point's own miss
+            double shape = 0, worst = 0;    // the misses' spread about the average, and the largest
+            int corners = 0;
+            bool hasTrue = false;           // the battle's own world point known (a prop's, a unit's part's)
+            double trueDX = 0, trueDY = 0, trueDZ = 0;   // the 3D view's foot less that point, world units
+            double trueZ = 0;                           // that point's height
+            double buried = 0, buriedShare = 0;         // the deepest a corner is under the 3D view's ground, and the share of corners under it by 2 or more
+            bool hasOutline = false;        // the mesh's outline less the picture's drawn pixels' (left, top, right, bottom)
+            double outL = 0, outT = 0, outR = 0, outB = 0;
+        };
+        void WalkIobFoot(const ViewObject& o, double& fx, double& fy, double& fz, double& lift) const;
+        bool WalkIobTrueFoot(const ViewObject& o, double& x, double& y, double& z) const;
+        void WalkIobPlace(const ViewObject& o, const IobMesh& mesh, std::vector<std::array<double, 3>>& out) const;
+        WalkAlignment WalkIobAlign(const ViewObject& o, const IobMesh& mesh) const;
+        void DrawWalkAlign(Canvas& canvas) const;
+        // (the owner: "buildings behind are sometime appearing over the ones that are closer") each pair of buildings
+        // whose pictures overlap: where both are drawn, the battle's view shows the later in its order (the nearer
+        // by its key), the 3D view the nearer mesh. The screen points (the battle's) where they disagree, worked
+        // out once a 3D view (WalkOrderCheck), drawn magenta by DrawWalkAlign and the pairs logged ("Walk order")
+        void WalkOrderCheck() const;
         const ShadeTable* ShadeFor(const ViewObject& o) const;     // the table an object is drawn through
         void WalkToggle(bool orbit = false);
         // (round 547) the glides: the battle's own view as a pose (its angle and size, a narrow lens), the pose the
@@ -1643,6 +1886,10 @@ namespace wow
         Walk::Pose CurrentPose(int pictureW, int pictureH) const;
         r3d::Camera PoseCamera(const Walk::Pose& p, int pictureW) const;
         Walk::Pose ViewPose(int pictureW, int pictureH) const;     // the pose now, a glide's included
+        // (V034-PLAN.md 4.3, step 2) between two poses: the turn the short way, the lens and size blended by ratio
+        static Walk::Pose BlendPose(const Walk::Pose& from, const Walk::Pose& to, double t);
+        // (step 2) the 3D view through the GPU's kept scene (platform/Gpu3D.h): false if it couldn't be drawn
+        bool DrawWalkGpu(Canvas& canvas, bool compare) const;
         void GlideFromHere();               // the next view glides in from the one drawn last
         void WalkSwitch();                  // V: on foot <-> from above
         void OrbitHome();                   // Home from above: the battle's own way and size
@@ -1650,6 +1897,33 @@ namespace wow
         float WalkGround(float x, float y) const;       // the walk's ground height there        // the view from above's distance that shows things the battle's size
         void WalkCapture();
         void OrbitPan(float forward, float side);       // (round 544) the point looked at moved, the way the view faces
+        double OrbitZ() const;                          // the point looked at's height (the ground's, plus fzOff)
+        void OrbitSettle();                             // fzOff eased back toward the ground a step
+        void OrbitDragBy(double dx, double dy);         // the middle button's turn and tilt round the pivot
+        void OrbitTilt(float degrees, double px, double py, double pz);     // tilted round a point, the camera on a circle
+        // (the owner: "limit camera rotation 0 degrees over head to 35 degress down and 45 left and 45 right of the map
+        // north") the view from above's limits: in the 3D Battleview tilted 35 to 89 degrees down (89: straight down but
+        // for a sliver, which the orbit's ground distance needs) and turned at most 45 degrees either side of north
+        // (270); elsewhere 10 to 70 and any way. Its eye from the point looked at kept 86 to 3430 away (the old 60 to
+        // 2400 along the ground at the game's angle), whatever the tilt
+        float OrbitTiltLo() const { return walk.battleview ? 35.0f : 10.0f; }
+        float OrbitTiltHi() const { return walk.battleview ? 89.0f : 70.0f; }
+        float OrbitTurnClamp(float angle) const;
+        static constexpr double OrbitRangeLo = 86.0, OrbitRangeHi = 3430.0;
+        // (the owner: units "at an angle") a unit's points as the 3D view stands them: its model's pose without the
+        // 2D view's camera turn (WofInstance::LevelMap), its parts and guns moved with it; none (as posed) without one
+        struct Upright
+        {
+            bool ok = false;
+            double q[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, off[3] = {};
+            void Move(double& x, double& y, double& z) const
+            {
+                if (!ok) return;
+                const double a = q[0] * x + q[1] * y + q[2] * z + off[0], b = q[3] * x + q[4] * y + q[5] * z + off[1], c = q[6] * x + q[7] * y + q[8] * z + off[2];
+                x = a; y = b; z = c;
+            }
+        };
+        Upright WalkUpright(int unit) const;
         void OrbitPlace();                              // the camera put where the orbit says
         void WalkStep(int forward, int side, int turn, int rise, int look);
         void WalkUpdate();

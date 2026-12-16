@@ -571,14 +571,9 @@ namespace wow
         }
         PropGround(index, true);
         RekeyViews();
-        // (round 487) one the editor set down keeps its new place with the sector
-        for (size_t k = 0; k < placedProps.size(); k++)
-            if (placedProps[k] == int(index) && k < setup.placedScenery.size())
-            {
-                setup.placedScenery[k].x = p.x;
-                setup.placedScenery[k].y = p.y;
-                if (setup.sceneryPlaced) setup.sceneryPlaced(setup.placedScenery);
-            }
+        // (round 487) one the editor set down keeps its new place with the sector; (MODERN, the map edit panel) so does
+        // one of the map's own
+        MapEditKeep(index);
     }
 
     // (round 461) an empty battle group like another's: a vehicle taken out of its group stands in it; it has no war

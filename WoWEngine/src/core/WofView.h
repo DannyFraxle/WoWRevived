@@ -50,9 +50,14 @@ namespace wow
             bool flat = false, masked = false;
             const uint8_t* tex = nullptr;
             size_t texSize = 0;
+            int id = -1;        // (the 3D view's) its piece << 16 | its place in the piece: the same face whatever the order
         };
         void Faces(const Landscape::Sun& sun, std::vector<Face>& out, std::span<const PointSource> lights = {},
                    float wofBrightness = 2.5f, float level = 1.0f) const;
+        // MODERN (the 3D view): the move from the last pose to the same pose without the 2D view's camera turn
+        // (Transform's -110 about x), upright on the ground: level = q (3 x 3, row by row) x posed + off. The model's
+        // parts and guns posed on its points move by its map too. False before a pose, or after a bridge's Stitch
+        bool LevelMap(const Landscape& land, double q[9], double off[3]) const;
         // drawn as a shadow (SetShadow): a 3D view leaves it out
         bool Shadow() const { return shadowTable != nullptr; }
 
@@ -141,5 +146,12 @@ namespace wow
                       const Landscape::Sun& sun, std::span<const PointSource> lights, float wofBrightness, float level) const;
         int anchorZ = 0;                     // +0x58, with anchorX (+0x50) / the world y (+0x54) below
         int anchorWorldY = 0;
+        // (LevelMap) the last Transform's arguments, and whether a Stitch has moved its points since
+        int lastHeading = 0, lastX = 0, lastY = 0, lastZ = 0;
+        bool lastUpright = false, posed = false, stitched = false;
+        void LevelWalk(int piece, int ox, int oy, int oz, int32_t mm[9], int32_t tt[3],
+                       std::vector<std::vector<std::array<int32_t, 3>>>& out) const;
+        void FacesOf(const std::vector<std::vector<std::array<int32_t, 3>>>& points, const Landscape::Sun& sun, std::vector<Face>& out,
+                     std::span<const PointSource> lights, float wofBrightness, float level) const;
     };
 }

@@ -3,6 +3,76 @@
 Milestone 5. This page grows as the battle map's parts are worked out; so far it covers the terrain and the first
 form of the battle map screen.
 
+## The map edit panel
+
+The battle map editor's tools in one panel at the side of the battle: **Y** in the battle map editor shows it (and
+holds the battle, as Space does) or puts it away, in the battle's own view or in the 3D view (Walk about, the 3D
+Battleview; a 3D view that isn't running takes no clicks, so from one Y goes back to the battle's own view with the
+panel). The key is on the Keys screen ("Battle editor
+map edit panel"). Code: `src/battlemap/MapEdit.cpp`; strings `Mx*` in `core/EngineText.h`.
+
+- **Select**: click a piece of scenery, a vehicle or a building (a vehicle by its hotspot; anything else by its own
+  pixels, the frontmost first; then by the ground it stands on, as the Ctrl drag finds it). The panel names it and
+  says where it is; drag it on the map to move it (scenery follows the mouse, a vehicle or a building is set down where
+  the button's let go, a green ring showing where). Six rows, each with its value and **-15, -1, +1, +15**: **X** and
+  **Y** move it (world units; Ctrl+Z undoes a move), **Z** raises it from the ground or sinks it (scenery only; kept as
+  `Prop::z`, the game's own height above the ground, so the battle's view draws it there and the 3D view stands it
+  there), **Yaw** turns it (or the mouse wheel over the map, 15 degrees), **Pitch** tips it forward and **Roll**
+  sideways (scenery only: its model made again at the pose, `TurnIob` banked about its y axis, pitched about its x,
+  then turned). A vehicle moves and turns; a building moves only; "-" shows what the selection can't do. The rows
+  stop the battle's edge scrolling while the mouse is on the panel (it stands at the window's edge); **Replace** lists the scenery types and makes it another,
+  where it stands; **Look in 3D** picks another type for Walk about and the 3D Battleview to draw in its place (**Own
+  look in 3D** puts it back); **Delete** (or the Delete key) takes it away; Escape or **Let go** drops the selection.
+  Ctrl+Z undoes a move, as the editor's drags.
+- **Turning scenery**: a turned object is drawn from its own model made again at the heading (`TurnIob`,
+  core/IobMaker): its Walk about mesh (the fit of its picture, or the box where that doesn't fit) turned about its
+  point, each face painted with the picture's own pixels and given a back with the same pixels, then drawn as the game
+  draws (`MakeIob`, as the railway station is made for each heading). The game's camera never saw a model's far
+  side, so one turned more than a quarter shows its front's walls there. Each heading is made the first time it's
+  shown (a few milliseconds) and kept under `TurnedKey`; Walk about takes the made mesh. Trees aren't turned (their
+  models are near enough flat pictures; turned, a dark box), nor sprites (lamps), buildings or stations (a station
+  turns to its track).
+- **Add**: the scenery types the game's own maps use (or **Every type**), a page at a time (the wheel over the panel
+  turns the pages); pick one and it follows the mouse as the editor's placement tool, its own model as the hologram,
+  set down with a click. U still places units and buildings.
+- **Height**: Raise, Lower, Flatten (to the height the stroke started on), Smooth, Water and Land, with a **Size**
+  (cells; the wheel over the map too) and a **Strength**, while the left button is held. One undo a stroke (Ctrl+Z,
+  Ctrl+R to the start, as the keys' edits). The ground is made again every few updates as it goes and in full as the
+  stroke ends.
+- **Paint**: **Texture** lays a sample of the ground's own picture (**Pick a sample**, then a click on the ground;
+  up to six kept) at each dab along the stroke, every half radius of the way the mouse went: the clone brush's
+  strokes, so they're kept, replayed and undone as its are. **Impassable**, **No building** and **Plain land** paint
+  the kind of ground (the ATM's low nibble; its slope kept, water left alone).
+- **Raised or lowered ground keeps its painting** (all the editor's height tools, the keys' too): a cell whose
+  heights differ from the map's own takes, pixel by pixel, the texel its own place on the ground had in the map's
+  picture (`WriteClsAligned` given the original, draping as `WriteClsDraped` does), where before it took whatever the
+  picture had where the cell now projects (blocks of the lake or the road beside it). Cells not changed are drawn
+  exactly as before. A cell that changed between water and land still takes tiled ground of its new kind.
+- **Kept with the save** (as the editor's other edits, so only in a game with a save slot): the ground in
+  `<save>.groundNN`, the scenery the editor placed in `<save>.sceneryNN` (`turn=`, `look=`, `z=`, `pitch=` and `bank=` after the numbers when
+  set; an older engine reads the line as before), and the map's own scenery changed in `<save>.mapeditNN`, a line
+  each: `<type> <x> <y>` as the loading made it (Prop::keyType, keyX, keyY, as "Scenery stays destroyed" knows it),
+  then `remove`, or `set <type> <x> <y> <heading> <look>`, with `<z> <pitch> <bank>` after them when any is set. `ApplyMapEdits` makes them again after the sector's
+  scenery is loaded (after its own rand() use, so the trees and lights roll as ever). A Ctrl drag of the map's own
+  scenery is kept there too now.
+- **In the 3D view** every tool works as in the battle's own view. An object is picked as the 3D view draws it
+  (`WalkPickObject`: the ray from the eye through the mouse against the models' faces and the standing pictures'
+  quads, a picture's clear pixels letting the click through, nothing past the ground the ray meets; a vehicle as the
+  3D view's own clicks find it). On the land the mouse is the world's point on the ground under it (`WalkPick`), the
+  battle's view scrolled there so the tools work on it as they do on that view; a brush keeps to that point of the
+  world as the ground's raised under it. Rings on the ground show the selection, where a drag sets it down, and the
+  brush. The 3D view is brought up to date once the button's let go (`MapEditWalkUpdate`): only the scenery whose
+  place, type, heading or look changed is made again (`WalkPropsAgain`, a few milliseconds; all of it takes seconds
+  on a big map), and after a stroke only the ground's rectangle it touched (`WalkGroundRegion`: the heights, and the
+  battle's view of the bare ground drawn over that much of the picture), with the scenery standing on it; an undo
+  makes the whole 3D view again. The wheel turns the panel's pages over it and is the camera's on the land.
+- **Unchanged ground keeps its own picture when the ground is made again**: a cell whose heights are the map's own
+  takes the picture's pixel as it is (`WriteCls`, an edited map), where before the pixel was checked against the
+  water by its height and given a tiled block of land or water where they disagreed, as they do along the map's own
+  shores (blocks of grass in the river beside London's bridges after any edit anywhere).
+- **Not yet**: replacing or
+  turning buildings and units (a vehicle turns; its heading isn't kept with the save); dragging bridges and fences.
+
 ## The editors' placing, dragging and groups (rounds 458-461)
 
 The battle map editor's (and the war map editor's) hands-on tools; the keys are in README section 15, "The Editor and
@@ -1054,13 +1124,8 @@ type's +0x28 is 0) and one part (record 28): its post's type (451 695 WireF, 452
   brace from -16 to -4; 694 the same and the other brace (-4 to -16); 465-467 at -16, -10 and -4. Black for the
   Human fences (dword_4DAF88), and 6-bit (16, 16, 45), (45, 16, 16) and (32, 16, 45) for the electric, laser and
   plasma ones (dword_4DAFBC-0x4DAFC4, 0x40B120). *Provisional*: the engine draws them over the land's objects (the
-  game puts each line in the view's list just in front of the nearer post); 467's fourth line and the posts' mini-map dots
-  (0x48C870) aren't in. The electric posts' power (0x48C650, round 628): a finished, wired post (465-467) counts
-  down a timer (rand(50)+30 updates); at zero one of its lines (rand(3)) blinks out for an update with the zap
-  sound, and if the map has no finished Power Plant (type 0x77, the count dword_59E174) the wires of this post and
-  the one before go dead and the fence can be crossed. A post wired at its start (0x48BE30) with no plant started
-  yet has its lines collapsed at once (0x48C36B-0x48C3DA: each line's ends set to -1, its box marked to redraw), so
-  they're hidden until the post's first update makes them again (0x48C650's first pass, 0x48B700; round 630).
+  game puts each line in the view's list just in front of the nearer post); 467's fourth line, a flicker
+  (0x48C650, its trigger not found) and the posts' mini-map dots (0x48C870) aren't in.
 
 **A post's death** (round 605): the post is the fence's child (0x48D945: 0x47D190 into the fence's +0x50, the post's
 +0x44 the fence), and the death message's explosion (0x48A28E-0x48A300) is fired by the parent's id, so the blast

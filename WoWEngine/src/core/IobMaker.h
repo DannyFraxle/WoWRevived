@@ -43,4 +43,13 @@ namespace wow
 
     // depthSouth: how far south of its point the building reaches (the view's sort, header 0x16); < 0 works it out
     MadeIob MakeIob(const std::vector<MadeFace>& faces, double depthSouth = -1);
+
+    // MODERN (the map edit panel, docs/BATTLEMAP.md "The map edit panel"): one of the game's own pre-drawn models
+    // turned `heading` degrees about its point (clockwise seen from above, as the map's y runs south), drawn again as
+    // the battle map draws. Its faces are its Walk about mesh's (BuildIobMesh, or BoxIobMesh where that doesn't fit),
+    // each painted with the picture's own pixels and given a back that shows the same pixels: the game's camera never
+    // saw a model's far side, so a model turned more than a quarter shows its front's walls there. ok false when
+    // there's nothing to draw.
+    struct TurnedIob { bool ok = false; MadeIob made; };
+    TurnedIob TurnIob(const IobModel& model, double heading, double pitch = 0, double bank = 0);   // (pitch about x, bank about y, before the heading)
 }

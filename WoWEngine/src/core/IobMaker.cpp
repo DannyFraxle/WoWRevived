@@ -300,4 +300,62 @@ namespace wow
         out.mesh.scale = 1;
         return out;
     }
+
+    TurnedIob TurnIob(const IobModel& model, double heading, double pitch, double bank)
+    {
+        TurnedIob out;
+        IobMesh mesh = BuildIobMesh(model, IsoObject::HalfWidth(model), IsoObject::OffsetY(model), true);
+        if (!mesh.ok || mesh.faces.empty()) mesh = BoxIobMesh(model, IsoObject::HalfWidth(model), IsoObject::OffsetY(model));
+        if (!mesh.ok || mesh.faces.empty() || mesh.picture.width <= 0 || mesh.picture.height <= 0) return out;
+        // (the map edit panel) banked (about its y axis), then pitched (about its x axis), then turned (about z), all
+        // round its point on the ground
+        constexpr double Deg = 3.14159265358979323846 / 180.0;
+        const double ca = std::cos(heading * Deg), sa = std::sin(heading * Deg);
+        const double cp = std::cos(pitch * Deg), sp = std::sin(pitch * Deg), cb = std::cos(bank * Deg), sb = std::sin(bank * Deg);
+        auto turn = [&](const V3& p) {
+            const V3 b{ p[0] * cb + p[2] * sb, p[1], -p[0] * sb + p[2] * cb };
+            const V3 q{ b[0], b[1] * cp - b[2] * sp, b[1] * sp + b[2] * cp };
+            return V3{ q[0] * ca - q[1] * sa, q[0] * sa + q[1] * ca, q[2] };
+        };
+        const V3 eye{ 0, ProjB, ProjA };        // towards the game's camera: the faces of the picture face it
+        const IndexedImage& pic = mesh.picture;
+        std::vector<MadeFace> faces;
+        faces.reserve(mesh.faces.size() * 2);
+        for (const IobMesh::Face& f : mesh.faces)
+        {
+            const V3 c0{ f.c[0].x, f.c[0].y, f.c[0].z }, c1{ f.c[1].x, f.c[1].y, f.c[1].z }, c2{ f.c[2].x, f.c[2].y, f.c[2].z };
+            V3 n = Norm(Cross(Sub(c1, c0), Sub(c2, c0)));
+            if (Dot(n, n) == 0) continue;
+            if (Dot(n, eye) < 0) n = { -n[0], -n[1], -n[2] };
+            // the paint's axes as MakeIob's frame has them: s along corner 0 to 1, t across towards corner 2
+            const V3 s = Norm(Sub(c1, c0));
+            const V3 e2 = Sub(c2, c0);
+            const V3 t = Norm(Sub(e2, { s[0] * Dot(e2, s), s[1] * Dot(e2, s), s[2] * Dot(e2, s) }));
+            // barycentric coordinates in the face's own plane (its corners in s, t)
+            const double x1 = Dot(Sub(c1, c0), s), x2 = Dot(e2, s), y2 = Dot(e2, t);
+            if (std::abs(x1 * y2) < 1e-9) continue;
+            const double u0 = f.c[0].u, v0 = f.c[0].v, u1 = f.c[1].u, v1 = f.c[1].v, u2 = f.c[2].u, v2 = f.c[2].v;
+            auto paint = [&pic, x1, x2, y2, u0, v0, u1, v1, u2, v2](double ps, double pt) -> uint8_t {
+                const double l2 = pt / y2, l1 = (ps - l2 * x2) / x1, l0 = 1 - l1 - l2;
+                const int px = int(std::floor(l0 * u0 + l1 * u1 + l2 * u2));
+                const int py = int(std::floor(l0 * v0 + l1 * v1 + l2 * v2));
+                if (px < 0 || py < 0 || px >= pic.width || py >= pic.height) return 0;
+                return pic.pixels[size_t(py) * size_t(pic.width) + size_t(px)];
+            };
+            const V3 mid{ (c0[0] + c1[0] + c2[0]) / 3, (c0[1] + c1[1] + c2[1]) / 3, (c0[2] + c1[2] + c2[2]) / 3 };
+            for (int side = 0; side < 2; side++)
+            {
+                const double k = side == 0 ? -1 : 1;        // the front's inside is behind it, the back's in front
+                MadeFace m;
+                m.corners = { turn(c0), turn(c1), turn(c2) };
+                m.inside = turn({ mid[0] + k * n[0], mid[1] + k * n[1], mid[2] + k * n[2] });
+                m.paint = paint;
+                faces.push_back(std::move(m));
+            }
+        }
+        if (faces.empty()) return out;
+        out.made = MakeIob(faces);
+        out.ok = !out.made.model.patches.empty();
+        return out;
+    }
 }

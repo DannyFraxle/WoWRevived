@@ -244,7 +244,6 @@ The road map for this project.
 	- Modern options implemented.
 		- A Modern Options menu, opened from Game Options and the war map's Campaign Options.
 		- Battle zoom. ( +, -, mouse wheel, R to reset )
-		- War map zoom. ( +, -, mouse wheel, Z to reset; round 631 )
 		- HUD scale from 50% to 300% for the war map and battle map panels and their tool tips.
 		- Menu scale for the menus, up to 225% at 1920x1080 (as large as the resolution allows).
 		- Group keys ( Ctrl + digit to keep, digit to select ) and Shift to add to the selection in battle.
@@ -257,7 +256,7 @@ The road map for this project.
 			- Unlimited building: your factories and construction vehicles ignore the per-sector limits from OBJ.ojd ( turrets, mines, fences, buildings and units ), except one command building per sector.
 			- The map's buildings ( a menu of its own on Modern Gameplay, round 581 ): Full control on bridges: in the original a unit heading for or crossing a bridge can't aim or take a new order until it's off it. Bridges stay broken: a destroyed bridge stays down until a construction vehicle in the sector with nothing else to build rebuilds it; kept beside the save, so the save format is unchanged. **Scenery stays destroyed** ( `[Modern] "Scenery stays destroyed"`, off ): the houses, farms, woods and key buildings destroyed in a sector's battles stay down at its next battles, kept beside the save in `SaveGame\<save>.scenery` ( the original already leaves out scenery standing on ground its battles scorched; this keeps everything that fell ). **Rebuild the sector's buildings** ( `[Modern] "Rebuild the sector's buildings"`, off ): a held sector's economy puts its fallen scenery back, one piece every 48 hours at its holder's building speed there ( the sector's resource ratios, as the factories' ); a sector nobody holds rebuilds nothing. With Scenery stays destroyed a Martian pod that landed in a battle and wasn't destroyed stands where it came down at the sector's next battles, and the scorched craters no longer fade between battles; only the Humans' economy clears a pod's wreck, the same 48 hours ( round 582 ). The war map's messages say what each battle knocked down and each piece rebuilt; **Tell me when scenery is rebuilt** ( `[Event] "Scenery Rebuilt"`, off ) opens a box for it too. Not in network matches. The battle maps made from a seed ( lands= ) keep theirs as before. **Build the map's own buildings** ( `[Modern] "Build the map's own buildings"`, off ): a construction vehicle's Build List in a battle lists the houses, farms, churches and other buildings the original's battle maps stand, after the side's own; one is put up at once and free, where a building of its size could stand ( round 583 ). **Buildable scenery** ( a page of its own on The map's buildings ) turns each type off or on, kept as `[Mods] "Buildable scenery off"` ( the types' numbers, "|" between ), so a mod says which can be built. The Build List in a battle opens, as the original's does, only while no enemy is on the map; with Scenery stays destroyed what's built is kept with the sector too. Not in network matches or the editors ( which list every type already ).
 			- Enemy bases outlast their HQ, Skip briefings, and Building from the war map.
-		- Auto Resolve Battle, at the bottom of the battle's Battle Options menu. ( Round 634: the stronger side wins, by the original game's own strength figures from AI.ojd, not by the number of units. )
+		- Auto Resolve Battle, at the bottom of the battle's Battle Options menu.
 	- Civil wars ( work in progress ): a Human Civil War and a Martian Civil War, each faction against itself, with no pods.
 		- The start layouts are a text file, DAT\CivilWar.txt, for balancing without rebuilding.
 		- The other side is told apart on the battle map by its colours, and on the war map by the side colours.
@@ -279,10 +278,9 @@ The road map for this project.
 		- Several defence guns selected at once: Shift + click your turrets and emplacements ( or drag a box over them ), then Ctrl + click the ground to Force Fire with them all. Part of Group keys and Shift select ( `Selection keys` under [Modern], on by default ).
 		- Mined Wire Walls go off when the Martians walk through them, and break up post by post as in the original rather than all at once.
 		- With the youlikeit cheat, the Build List in battle shows the same build times as on the war map.
-	- Around the release ( v0.3.5, round 636 ): what's new since v0.3.4 is the release's own notes ( WoWEngine/docs/RELEASE-NOTES.md, the text of the GitHub release and the Discord post ), and the steps to release it are WoWEngine/docs/RELEASE-STEPS.md; every update's detail is PATCHNOTES.md beside the programs.
 	- Around the release ( v0.3.4, round 604 ): what's new since v0.3.3 is the release's own notes ( WoWEngine/docs/RELEASE-NOTES.md, the text of the GitHub release and the Discord post ); every update's detail is PATCHNOTES.md beside the programs.
 	- Around the release ( v0.3.3 ):
-		- Seasonal touches ( always on, no setting; round 627 retired the old `Seasonal touches` line, which leaves WoWRevived.ini on the next start or reinstall ): a small touch on the menus on certain days, by your own computer's date. docs/CALENDAR.md lists the days.
+		- Seasonal touches ( off by default; `Seasonal touches` under [Modern] ): on Christmas Day, by your own computer's date, Santa hats and a line of cheer from your side on the menus. docs/CALENDAR.md lists the days.
 		- Already have WoWRevived installed? Extract the release over it and start WoWLauncher: it takes the install over as it is, its language found from the old install's own files.
 		- WoWRevived's HD movies, one zip for each of the five releases, about 600 MB each: [the HD movies' release](https://github.com/Thor110/WoWRevived/releases/tag/loose) ( English, French, German, Italian and Spanish ). The launcher downloads the one for your game's release ( Options, Install again or repair, Download the HD movies: the zip for your game's release, with a progress bar, the speed and the time left ), or extract the zip for your language into the game's folder ( each .mp4 beside its .smk ); the launcher's Install again or repair can then remove the original .smk movies they replace, and installing again puts them back.
 		- `WoWEngine --map-editor` opens the earth editor ( the war map and battle map editors a step away ) and `--save-editor` the save editor; WoWViewer's buttons open them when the engine is beside it.
@@ -766,37 +764,6 @@ The keys can be changed from Game Options, **Keys**: every key of the war map, t
 and the war map editor listed nine to a page ( as many pages as there are keys, so new ones get pages of their own ),
 a row pressed waiting for the new key, the game's own keys a button away. A key can be any keyboard key, the mouse's
 middle or side buttons, or a game pad's button. They're kept in WoWRevived.ini under `[Keys]`.
-The war map's clock speeds ( 1 to 9, and 0 for 10 ) are on the Keys pages too ( round 629 ), and so are the war map's
-zoom keys ( round 631 ).
-Walk about's keys and the earth drawing's have pages of their own ( round 632 ), and the battle map's F8 ( walk about ),
-F9 ( hide the HUD ) and X ( a station's other side ) and the battle map editor's Delete and Insert are on theirs. A
-walk about key held moves for as long as it's held, whatever it's bound to. Escape, Ctrl and a digit and the drawing's
-Ctrl+Z and Ctrl+Y move with Every key, below.
-
-Every key can be moved ( round 633, for accessibility ): the Keys menu's **Every key** pages have a row for each key the
-game reads, Escape, Return, Ctrl, Shift, Alt, the arrows, F1 to F12, the letters and digits and more. A key, mouse
-button or game pad button set on a row acts as that key everywhere, in the menus and every editor too, and the key it
-stands for does nothing unless it's set on another row ( so swapping two keys is two rows ). A key set as Ctrl, Shift
-or Alt holds it; Left click and Right click let a key click where the pointer is. They're `Key Escape`, `Key A` and so
-on under [Keys] ( the signs in words: `Key Equals`, `Key Semicolon`, `Key Full Stop` ). Typed text stays as typed.
-
-The war map zooms like the battle map ( round 631, from a player's notes ): + and - or the mouse wheel, Z to go back
-to the game's own view ( R is the research screen there ). Each step is a quarter closer or further, from twice as
-close to twice as far, never past the map's edge; the panels and the mini-map stay as they are, and the mini-map's
-box shows the zoomed view. It's on unless `War map zoom`=0 under [Modern]; the keys are `War map zoom in`, `War map
-zoom out` and `War map zoom reset` under [Keys]. In the war map editor, + and - still size the picked units' groups.
-
-The war map's clock now runs at the original's speeds ( round 631 ): 0, 1, 2, 3 and 4 game hours a second, then 6,
-8, 10, 12, 14 and 16. The engine had read the table as 0 to 10, so speeds 5 to 10 were slower than the original's;
-the top speed ( the 0 key ) gave 10 hours a second where the game gives 16. The clock also follows `Game Frequency`
-under [Main] as the original does, instead of taking it as 30.
-
-Two scrolling options sit under Scroll Speed in Display Settings ( round 629, from a player's notes ):
-
-| Option | Default | What it does |
-|---|---|---|
-| Lock the mouse | Off | Keeps the pointer inside the game's window, on the maps only or always, so the screen's edge scrolls the map in a window or with a second screen ( `Lock mouse` under [Modern]: 0, 1 or 2 ) |
-| Smooth key scrolling | Off | Holding a scroll key glides the war map or battle map, up to the Scroll Speed ( twice it with Ctrl ), and eases to a stop when let go, instead of a jump a press ( `Smooth key scrolling` under [Modern] ) |
 
 Battle Zoom
 
@@ -868,11 +835,6 @@ Below the switches:
 - **Carrying**: Ironclads, Flying Machines, Balloons and boats carrying units, their loads and the research they need.
 - **The map's buildings**: the battle map's own buildings in the Build List.
 - **Pods and research**: the Martian pods, how often they land and what they carry, and research.
-- **Original Options** ( round 629 ): some of the original game's own registry settings, now in WoWRevived.ini's
-  [Tweak] and [Screen], as sliders: the no-build border at a battle map's edge ( lower lets you build nearer it ),
-  the steepest ground to build on, units and boats in a sector, how far units see, the right button's quick cancel
-  and the edge-scroll border, with a button back to the original's values. The rules' rows aren't shown in a network
-  game, where the host's rules count.
 - **The default settings**: every switch here back as it started.
 
 The battle map also has **Auto Resolve Battle** in its options menu: the rest of the fight settled on the war map.
@@ -1040,6 +1002,16 @@ network match.
   ( `SaveGame\<save>.deposits`, one line a sector: its number and its six deposits ), play from it too, and **Ctrl+Z**
   takes back a turn of the wheel on one sector's resource at a time. A sector not changed keeps its land's ( OBJ.ojd ).
   Not in network matches.
+- **The map edit panel** ( **Y** in the battle map editor, in the battle's own view or the 3D view ): the editor's tools
+  in a panel at the side, the battle held. **Select** a piece of scenery, a vehicle or a
+  building by clicking it, then drag it, or move it along X, Y and Z ( raised or sunk ) and turn it by Yaw, Pitch and
+  Roll in steps of 1 or 15 ( scenery is drawn again at any pose from its own model ), **Replace** it with another scenery type, give it another type's **Look in 3D** ( Walk
+  about and the 3D Battleview draw that in its place ), or **Delete** it. **Add** lists the scenery types to set down
+  with a click. **Height** raises, lowers, flattens, smooths, makes water or land under a sized brush while the button
+  is held, and **Paint** lays a sample of the ground's own look, or paints ground impassable, no building or plain
+  land. Raised or lowered ground now keeps its own painting. Everything is kept beside the save as the editor's other
+  edits ( the map's own scenery changed in `<save>.mapeditNN` ); Ctrl+Z undoes a move or a stroke.
+  docs/BATTLEMAP.md, "The map edit panel".
 - On the battle map, **Delete** takes the selected units off the field and **Insert** moves the selected vehicles to
   the mouse; both are kept in the save.
 - On the battle map, **Ctrl** and the left button on a vehicle ( on its body ) picks it up, with the selection it's in
@@ -1143,7 +1115,7 @@ network match.
 - **Scenery in the Build Lists** (editor): with [Editor] "Scenery in the Build Lists", a constructor's Build List in the battle map editor ends with every piece of scenery (349 types), each with its made icon; pick one and click it down on the map, its own model as the placement hologram.
 - **Both sides' Build Lists**: with [Modern] "Both sides' Build Lists" your factories and constructors also list the other side's types of their kind, each in its own side's picture: 1 to look at, 2 to build (no research or prerequisite of the other side's needed). Not the computer's lists, not network matches.
 - **Made icons**: `WoWEngine --make-icons` draws a Build List icon for every type the game has none for (houses, lamps, trees, rocks, the pod: 349 a side) from its own model on the side's icon frame, into Icons/Made; [Modern] "Made icons" draws them.
-- **Moved homes**: a random campaign on the original map can put either side's home in any sector (Skirmish, More choices, Humans' home and Martians' home; `homes=H:M` in the seed line). The capital's HQ and the home's base are fitted to the new sector's ground, and the old home gets an ordinary command post. Only a side's own home asks for the capital's building; any other sector, on any earth, builds an ordinary Command Post or Communications Centre, even one fighting on London's or the Grampians' battle map (round 625). Taking the other side's home in battle wins the war, as London and the Grampians do in the original (round 626).
+- **Moved homes**: a random campaign on the original map can put either side's home in any sector (Skirmish, More choices, Humans' home and Martians' home; `homes=H:M` in the seed line). The capital's HQ and the home's base are fitted to the new sector's ground, and the old home gets an ordinary command post.
 - **Map preview**: on by default ( [Modern] "Map preview" = 0 turns it off; the Original preset does too; Display Settings' *Skirmish map* row ), the Skirmish menus show the war map you're about to play beside the menu, as the earth editor shows its earth ( a double click on a war map's earth opens its drawing; 2 shows it small in the menu's margin instead ), each sector in its side's colour (the Humans green, the Martians red, no one grey) and a bar of the shares under it, worked out by the same code that makes the game.
 - **The Skirmish menu's earth as a small editor** ( a war map's or a Multiverse earth's, with Map preview on ): drag
   either side's dotted home to another sector ( the Humans' home to Southampton, the Martians' to London; dropped on the

@@ -902,8 +902,7 @@ queue pass later (0x95, 0x419A24).
    shows the sector's ground (docs/BATTLEMAP.md) until Escape; nothing is fought there yet, so at 0x97 the engine
    settles the battle (*provisional*): with only one side in the sector (a
    sector being viewed) there's none and the Debriefing says RETURNING TO WAR ROOMS; otherwise the side with
-   stronger side wins (round 634: AI.ojd weight x battle units, 0x441E70's measure; it had been more men in its
-   units there; the head count, then the holder, on a tie), the loser's units, constructions and resources there go
+   more men in its units there wins (the holder on a tie), the loser's units, constructions and resources there go
    (0x43A250), the sector's flag goes and it and its neighbours are seen (0x418E17), and the game is over when the
    Humans win in sector 3 or the Martians in London (30). The briefing sound is faded out over 120 ticks as the
    battle map opens (0x41B360 from EnterBattleMap: 0x464EB0 with 0x78), and the Debriefing follows at once.
@@ -927,9 +926,9 @@ queue pass later (0x95, 0x419A24).
    every sound faded out over 30 ticks, the ambient sound dropped, 0x8147 after 30 ticks (the music again,
    0x41B070) and, unless the game is over (+0x55), the view sent 0x6E. The view's set-up (0x418980) then sends
    0x808D, the announcement (0x41AED0) of the battle report (0x421210 at 0x4E9B7C: sector +0x50, winner +0x68,
-   +0x6C the side holding the sector as the battle began (round 626; the engine had it as the beaten side), game over +0x55): the player won: EndGameWon (18, with the other side's home sector) if the game is
-   over, else sound 0x13C; lost: EndGameLost (19) if over, else 0x140; the holder kept it (winner == +0x6C): 0x13D "Invaders
-   repelled" when that's the player, else 0x13F "Attack failed". And the queued events go on (0x41E730). The game's end codes (0x4212A0): 0x80FA Human victory / 0x80FD
+   loser +0x6C, game over +0x55): the player won: EndGameWon (18, with the other side's home sector) if the game is
+   over, else sound 0x13C; lost: EndGameLost (19) if over, else 0x140; no winner: 0x13D (the player's report) or
+   0x13F. And the queued events go on (0x41E730). The game's end codes (0x4212A0): 0x80FA Human victory / 0x80FD
    Martian defeat, or 0x80FB Human defeat / 0x80FC Martian victory.
 
 What the text objects' +0x3C (set on the section titles) does is unknown: the text drawing (0x40F770) doesn't read
@@ -1006,13 +1005,8 @@ left (*provisional*: the engine's own).
 
 ## The clock
 
-The calendar object (0x41F550) adds `Speeds[speed] / "Game Frequency"` hours to the game time every update (0x41F640
-keeps it at +0x2C, `fild dword_4B84C8; fdivr flt_4BA470[speed]`; 0x41F6C0 adds it), with the table at 0x4BA470 the
-floats 0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 16 by the slider's position 0-10: game hours a second at 30 updates a second.
-(Round 631: the engine had the table as 0.0-10.0, so positions 5-10 ran slow, and divided by 30 whatever "Game
-Frequency" was.) A click on the calendar ("Advance time", +0x30) moves it on an hour in place of the speed's step. The
-keys 1-9 set those positions and 0 sets 10 (0x41A450 -> 0x41A4A1, refused while a sector holds both sides, 0x43D010);
-with the network flag (byte_4D256C) both players' "on" sets position 10 (0x419D51), and every "off" sets 0 (0x419D7F). Each whole hour moves the date on (0x41B770),
+The calendar object (0x41F550) adds `speed / 30` hours to the game time every update (0x41F640, 0x41F6C0; 30 is "Game
+Frequency"), with the speeds at 0x4BA470 the floats 0.0-10.0 (the slider's position). Each whole hour moves the date on (0x41B770),
 with February's leap years. The clock document (0x41F550) is made with speed 0, so the war map starts with time
 stopped until the slider or a digit sets a speed.
 
@@ -1096,8 +1090,7 @@ of the war map (with PLAN.md A9), and whatever the owner's frames and reports sh
   waypoint moved by kind x 32 - w / 2 - 32 and -8 - h), a demand marker on it (GType 0xBC at h - ftol(spread demand /
   3) down, frame 1 under 0) and a row of the player's facilities of the kind (RFHS, 0x425E80: counters 8 below the
   waypoint, the unfinished at 50%), each one `[Tweak]` Res Stack XO (4) right and Res Stack YO (16) down of the
-  one before (0x4263B0, update 177). The tool tips are in (155). A bar's click (mouse-up, 0x8113, handled at 0x41CBA8) makes its kind the one shown
-  (dword_4E9F40), and the bars of the other kinds are drawn at 50% (0x426A67, +0x14 bit0); in since round 628.
+  one before (0x4263B0, update 177). The tool tips are in (155); the row's click (0x80A3) isn't needed.
 - **The production icon** (0x42BC90, GType 0x76) at a counter's bottom right while its object's factory has
   something queued: busy, the head entry's counter frame blinking (phases 1 and 6 at 50%, 2-5 solid, then a pause
   of (10 - ftol(eff x 10)) x 6 ticks, eff 1 / the sector's three supply ratios); suspended, the idle icon (0x94).

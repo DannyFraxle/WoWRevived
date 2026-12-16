@@ -1,7 +1,6 @@
 #include "core/DetMath.h"
 #include "core/EngineText.h"
 #include "battlemap/BattleMap.h"
-#include "warmap/WarMapData.h"
 #include "core/Station.h"
 #include "frontend/PanelLayer.h"
 #include "frontend/PopupRows.h"
@@ -52,8 +51,6 @@ namespace wow
             {
                 for (auto& [x, y] : g.places)
                     if (x != 0.0f || y != 0.0f) { x = float(x * setup.scaleX); y = float(y * setup.scaleY); }
-                for (auto& [x, y] : g.goals)
-                    if (x != 0.0f || y != 0.0f) { x = float(x * setup.scaleX); y = float(y * setup.scaleY); }
                 if (g.startX || g.startY) { g.startX = OutX(g.startX); g.startY = OutY(g.startY); }
                 if (g.hasLine) { g.line[0] = OutX(g.line[0]); g.line[1] = OutY(g.line[1]); g.line[2] = OutX(g.line[2]); g.line[3] = OutY(g.line[3]); }
             }
@@ -82,6 +79,7 @@ namespace wow
         if (s.editor || !s.groundEdits.empty())
         {
             editTerrain = t;
+            editOriginal = t;       // (the map edit panel: raised or lowered ground draped with its own painting)
             const size_t n = size_t(t.width) * size_t(t.height), m = size_t(t.width - 1) * size_t(t.height - 1);
             if (s.groundEdits.size() >= n + m)
             {
@@ -135,7 +133,7 @@ namespace wow
                     SDL_Log("Battle map: %zu clone brush strokes and %zu roads and railways laid again", clones.size(), paths.size());
                 }
                 landmaker::Land l{ t.width, t.height, editTerrain.heights, editTerrain.tiles, int32_t(t.header[9]), int32_t(t.header[10]), int32_t(t.header[11]) };
-                t = Terrain::Load(landmaker::WriteClsAligned(l, *editGround, editGroundTop, &t), editTerrain.tiles);
+                t = Terrain::Load(landmaker::WriteClsAligned(l, *editGround, editGroundTop, &t, &t), editTerrain.tiles);
                 editTerrain = t;
                 SDL_Log("Battle map: the ground as edited before");
             }
@@ -219,6 +217,7 @@ namespace wow
                 for (size_t i = 0; i < g.places.size(); i++) phases.push_back(vehicle ? int16_t(random::Rand()) : int16_t(0));
             }
         if (s.loadScenery) LoadScenery(sun, letter);
+        ApplyMapEdits();        // (MODERN, the map edit panel) the map's own scenery as it was changed
         // (round 487, V034-PLAN.md 1.9) what the battle map editor placed in this sector, kept beside the save (made
         // lands too, which load no .nsb)
         if (setup.units)
@@ -286,14 +285,13 @@ namespace wow
         // deployment centre (dword_4F742C / 4F7434) unless both are 0; else on the map's middle; projected (with the
         // height there), less half the screen
         int cx = 0, cy = 0;
-        // (round 625: the side's command building by the earth's homes, as a moved home's capital stands outside 3 and 30)
-        auto isHq = [&s](int type) { return warmap::IsCommandBuilding(type, s.sector, s.human); };
+        const int hq = s.human ? deploy::HumanHq(s.sector) : deploy::MartianHq(s.sector);
         bool found = false;
         size_t at = 0;
         for (const BattleGroup& g : s.groups)
         {
             const size_t n = g.places.size();
-            if (!found && g.list == 2 && isHq(g.type) && n)
+            if (!found && g.list == 2 && g.type == hq && n)
             {
                 int minX = 1000000, maxX = -1000000, minY = 1000000, maxY = -1000000;
                 for (size_t i = at; i < at + n && i < units.size(); i++)
@@ -410,11 +408,7 @@ namespace wow
             auto d = setup.units->find(u.type);
             const bool vehicle = d != setup.units->end() && d->second.category == 1;
             const uint32_t colour = !Mine(u) ? enemyColour : vehicle ? vehicleColour : otherColour;
-            // (round 634, the owner: with M "the red and yellow dots ... are in the top left") in the picture's own
-            // pixels, as the original's (its byte-sized x and y below); the large map scales them as it draws. They had
-            // been in the drawn size, which past 255 wrapped round in the byte
-            const int pw = std::max(1, miniPicture->width), ph = std::max(1, miniPicture->height);
-            const int x = int(int16_t(pw * int(u.x) / W)), y = int(int16_t(ph * int(u.y) / H));
+            const int x = int(int16_t(miniW * int(u.x) / W)), y = int(int16_t(miniH * int(u.y) / H));
             // (round 553, 5.1) past two sides: an ally's dot light blue, a third and a fourth side's magenta and cyan,
             // as they are (not through the original's 16-bit word below, which would turn them)
             if (!Mine(u) && (Allied(u) || u.side >= 2))     // (round 555: a match's bots too)
@@ -489,7 +483,8 @@ namespace wow
                 {
                     if (!Mine(u) || (pass == 0 ? !vehicle(u) : SelectKind(u) != 2) || u.fogged) continue;
                     int sx, sy;
-                    UnitScreen(u, sx, sy);
+                    if (boxIn3D) { if (!WalkUnitScreen(u, sx, sy)) continue; }
+                    else UnitScreen(u, sx, sy);
                     if (sx >= l && sx < r && sy >= t && sy < b && std::find(hits.begin(), hits.end(), u.ref) == hits.end()) hits.push_back(u.ref);
                 }
             }
@@ -607,7 +602,18 @@ namespace wow
         // player's), cursor 0xC in the others
         if (GroupIconAt(hx, hy) >= 0) return lastCursor = (mode == 0 || mode == 1) ? 1 : 0xC;
         int cursor = mode == 1 ? (ctrl ? 5 : 4) : 0;
-        if (const Unit* u = HotspotAt(x, y))
+        // (the owner: "The unit hover does not always change to show selectable unit") in the running 3D view the
+        // unit under the mouse is the one the 3D view shows there (WalkPick), not what the battle's view has there
+        const Unit* hovered = nullptr;
+        if (walk.on && walk.running && walk.ride < 0 && !walk.leaving)
+        {
+            double wx = 0, wy = 0;
+            int unit = -1;
+            if (WalkPick(px, py, wx, wy, &unit) && unit >= 0 && size_t(unit) < units.size() && !units[size_t(unit)].fogged && Selectable(units[size_t(unit)]) > 0)
+                hovered = &units[size_t(unit)];
+        }
+        else hovered = HotspotAt(x, y);
+        if (const Unit* u = hovered)
         {
             // mode 0 over the other side's (0x4971B7-0x4971C3): handled with no cursor set, so the last one stays
             if (mode == 0 && !Mine(*u) && !setup.mat) return lastCursor;     // (with Mat they are picked as the player's are)
@@ -745,8 +751,13 @@ namespace wow
             }
         }
         if (!dragging || !boxActive) return;
-        const int l = std::min(dragX0, dragX1), r = std::max(dragX0, dragX1);
-        const int t = std::min(dragY0, dragY1), b = std::max(dragY0, dragY1);
+        DrawDragBox(canvas, std::min(dragX0, dragX1), std::min(dragY0, dragY1), std::max(dragX0, dragX1), std::max(dragY0, dragY1));
+    }
+
+    // the selection box (0x486E80's): its sides the rectangle's colour and the inner line, from 12 pixels in from
+    // each corner, and the four corner pieces (graphic 6)
+    void BattleMap::DrawDragBox(Canvas& canvas, int l, int t, int r, int b) const
+    {
         uint32_t* px = canvas.Pixels();
         const int cw = canvas.Width(), ch = canvas.Height();
         auto plot = [&](int x, int y, uint32_t c) { if (x >= 0 && y >= 0 && x < cw && y < ch) px[size_t(y) * size_t(cw) + size_t(x)] = c; };
@@ -770,6 +781,95 @@ namespace wow
         canvas.DrawSprite(6, 1, r - 7, t + 7);
         canvas.DrawSprite(6, 2, l + 7, b - 7);
         canvas.DrawSprite(6, 3, r - 7, b - 7);
+    }
+
+    // (V034-PLAN.md 4.3: shared with the 3D view) an IOB object's levels as the battle draws it: its base lights at
+    // its fog level, with the two nearest of the battle's lights added
+    const std::vector<uint8_t>& BattleMap::IsoLit(const ViewObject& o, const std::vector<WofInstance::PointSource>& faceLights, std::vector<uint8_t>& lit) const
+    {
+        const IobModel& m = o.model->model;
+        // 0x4113F0: the two nearest lights (dword_4B8E28) whose ranges reach the object (its point, +0x38..+0x3C,
+        // within the range + its radius +0x3E, the octagonal distance, each further than the last) add to a
+        // copy of its levels at their level x [Game] "ISO Brightness" (0.5), at most 63 x its level / 255
+        // (255 here: cap 63)
+        // its base lights at the renderer's level (0x49E2C0 -> 0x49DF40 when the fog changes it): made once
+        // for each model and level
+        const std::vector<uint8_t>* base = &o.model->lights;
+        if (o.bright != 255)
+        {
+            auto& cached = isoLights[{ o.model, o.bright }];
+            if (cached.empty()) cached = IsoObject::BaseLights(m, sun, levels, o.bright);
+            base = &cached;
+        }
+        const std::vector<uint8_t>* use = base;
+        if (!faceLights.empty())
+        {
+            int ox = 0, oy = 0, oz = 0, radius = 0, type = -1;
+            if (o.prop >= 0 && size_t(o.prop) < props.size())
+            {
+                const Prop& pr = props[size_t(o.prop)];
+                ox = int(pr.x); oy = int(pr.y); oz = land.HeightAt(ox, oy) + int(pr.z); type = pr.type;
+            }
+            else if (o.unit >= 0 && size_t(o.unit) < units.size())
+            {
+                const Unit& un = units[size_t(o.unit)];
+                ox = int(un.x); oy = int(un.y); oz = land.HeightAt(ox, oy) + int(un.drive.lift); type = un.type;
+                // a part is an object of its own (0x47EE10): it is lit from its own point (the unit's plus
+                // its offset, on the unit's ground) with its own type's radius, not the unit's (past the
+                // type's parts: AddCorners' markers, type 0x17B)
+                if (o.part >= 0)
+                {
+                    auto ut = setup.units->find(un.type);
+                    const int count = ut == setup.units->end() ? 0 : int(ut->second.parts.size());
+                    type = o.part < count ? ut->second.parts[size_t(o.part)].a : 0x17B;
+                    for (const Attached& at : un.attached)
+                        if (at.part == o.part) { ox += at.ox; oy += at.oy; oz += at.oz; break; }
+                }
+            }
+            if (type >= 0)
+            {
+                radius = Radius44(type);
+                int last = -1;
+                for (int n = 0; n < 2; n++)
+                {
+                    int best = 1000000;
+                    const WofInstance::PointSource* pick = nullptr;
+                    for (const WofInstance::PointSource& l : faceLights)
+                    {
+                        const int d = Octagonal(ox, oy, l.x & 0xFFFF, l.y & 0xFFFF);
+                        if (d < (l.range & 0xFFFF) + radius && d < best && d > last) { best = d; pick = &l; }
+                    }
+                    last = best;
+                    if (!pick) break;
+                    if (lit.empty()) lit = *base;
+                    // at most max(8, ftol(the level / 255 x 63)) (0x4111B0)
+                    // the object's height is taken a quarter of the model's (header 0x12) up (0x41141C:
+                    // sar 2, added before the lights are picked), so a lamp at the foot of a tall
+                    // model is under the point it's lit from and its top stays dark
+                    IsoObject::AddPointLight(m, lit, ox - (pick->x & 0xFFFF), oy - (pick->y & 0xFFFF), oz + (m.field12 >> 2) - (pick->z & 0xFFFF),
+                                             int(pick->level * setup.isoBrightness), pick->range & 0xFFFF, radius,
+                                             int(float(o.bright) * (1.0f / 255.0f) * 63.0f));
+                }
+                if (!lit.empty()) use = &lit;
+            }
+        }
+        return *use;
+    }
+
+    // the battle's lights as the models' faces see them (0x49ED90): their level the landscape's .INT table at the
+    // intensity they have now x 256 (+0x48, 0x40CB10)
+    std::vector<WofInstance::PointSource> BattleMap::FaceLights() const
+    {
+        std::vector<WofInstance::PointSource> faceLights;
+        for (const Light& l : lights)
+        {
+            if (!l.alive) continue;
+            const float now = l.fading ? l.current : l.intensity;
+            int at = int(std::clamp(double(now) * 256.0, 0.0, 255.0));
+            const float level = levels.size() >= 256 ? float(levels[size_t(at)]) : float(at);
+            faceLights.push_back({ l.x, l.y, l.z, l.range, level });
+        }
+        return faceLights;
     }
 
     // 0x486E80's 0x201 / 0x200: the point under the mouse, as a share of the world, less half the view (0x7A)
@@ -797,12 +897,6 @@ namespace wow
                 Unit u{};
                 u.slot = int(slot);
                 if (slot < g.healths.size()) u.savedHealth = g.healths[slot];
-                if (slot < g.goals.size() && (g.goals[slot].first != 0.0f || g.goals[slot].second != 0.0f))
-                {
-                    u.hasGoal = true;
-                    u.goalX = g.goals[slot].first;
-                    u.goalY = g.goals[slot].second;
-                }
                 u.type = g.type;
                 u.x = x;
                 u.y = y;
@@ -883,7 +977,7 @@ namespace wow
             // the command building, as the units stand now
             int hqX = -1, hqY = -1;
             for (const Unit& u : units)
-                if (warmap::IsCommandBuilding(u.type, setup.sector))     // (round 625: by the earth's homes)
+                if (u.type == deploy::MartianHq(setup.sector) || u.type == deploy::HumanHq(setup.sector))
                 {
                     hqX = int(u.x);
                     hqY = int(u.y);
@@ -1049,17 +1143,6 @@ namespace wow
                 const int vy = int((int64_t(int32_t(uint32_t(int(head.y)) << 16)) + cell / 2) / cell);
                 const int b = setup.noBuildBorder;
                 if (vx < b || vy < b || vx > land.Width() - b || vy > land.Height() - b) needs = true;
-                // (round 628, a player's notes: "It would be great if units were moved towards their assigned
-                // positions after the player leaves the map, so that they have already reached their destination
-                // when you next open the same map, as they did in the original game.") 0x422412: a place inside
-                // the border with +0x188 bit 13 still set (it was going as the map was left, and 0x490F10 made its
-                // target the route's last node) is placed afresh round that target, so it stands where it was going
-                else if (!needs && head.hasGoal)
-                {
-                    cx = int(head.goalX);
-                    cy = int(head.goalY);
-                    needs = true;
-                }
             }
             else needs = true;
         }
@@ -2123,7 +2206,7 @@ namespace wow
         {
             const BattleGroup& g = setup.groups[gi];
             if (g.list != list || !(g.Players() != viewOther)) continue;
-            if (warmap::IsCommandBuilding(g.type, setup.sector)) { add(gi); break; }     // (round 625: by the earth's homes)
+            if (g.type == deploy::MartianHq(setup.sector) || g.type == deploy::HumanHq(setup.sector)) { add(gi); break; }
         }
         for (size_t gi = 0; gi < setup.groups.size() && list >= 0; gi++)
         {
@@ -2589,6 +2672,7 @@ namespace wow
             props.push_back({ o.type, o.x, o.y, o.z, MaxHealth(o.type) });
             props.back().circle = o.circle;
             props.back().tree = o.tree;
+            props.back().look = o.look;     // (the map edit panel: a sprite isn't turned)
             objects.push_back({ iy + 1, ix, land.ProjectY(iy, h), nullptr, nullptr, g->paletteSlot, gtype, -1, -1, 0, -1, int(props.size()) - 1 });
             // its level (+0x34, the sprite's vt+0x18 0x40F040 keeps the argument >> 2): WScenery's 0x4897D0 gives
             // ftol(255 x the fog level), a street lamp's (type 0x110, 0x48F2E0) and type 0x1C0's (0x48D000)
@@ -2599,21 +2683,13 @@ namespace wow
             land.SetPointLight(ix, iy, sun);
             return;
         }
-        auto m = models.find(gtype);
-        if (m == models.end())
-        {
-            IsoModel im;
-            auto file = res.LoadFile(g->file);
-            if (!file) { models[gtype]; Occupy(o.type, o.x, o.y, o.tree); return; }
-            try { im.model = IobModel::Load(*file); }
-            catch (const std::exception&) { models[gtype]; Occupy(o.type, o.x, o.y, o.tree); return; }
-            PackIob(im.model, gtype, false);        // (MODERN: the texture pack)
-            im.lights = IsoObject::BaseLights(im.model, sun, levels);
-            im.slot = g->paletteSlot;
-            m = models.emplace(gtype, std::move(im)).first;
-        }
-        if (m->second.model.patches.empty()) { Occupy(o.type, o.x, o.y, o.tree); return; }
-        const IobModel& model = m->second.model;
+        IsoModel* base = SceneryModel(gtype, 0);
+        if (!base) { Occupy(o.type, o.x, o.y, o.tree); return; }
+        const IobModel& model = base->model;
+        // (MODERN, the map edit panel) turned: drawn from its model made again at the heading, its room as the game's
+        const bool posed = (o.heading % 360 || o.pitch % 360 || o.bank % 360) && o.type != station::Type;
+        IsoModel* drawn = posed ? SceneryModel(gtype, o.heading, o.pitch, o.bank) : base;
+        if (!drawn) drawn = base;
         // 0x47EB10: the collision radius, max(2 x half width, depth) x [Tweak] "ISO obj col rad mul" (0.66);
         // 0x47F960 keeps the object that far inside the map
         const int r = int(float(std::max(2 * IsoObject::HalfWidth(model), IsoObject::Depth(model))) * setup.isoColRadMul);
@@ -2631,7 +2707,11 @@ namespace wow
         props.push_back({ o.type, x, y, o.z, MaxHealth(o.type) });
         props.back().circle = o.circle;
         props.back().tree = o.tree;
-        objects.push_back({ iy + IsoObject::Depth(model), ix, land.ProjectY(iy, h), &m->second, nullptr, 0, 0, -1, -1, 0, -1, int(props.size()) - 1 });
+        props.back().heading = drawn != base ? ((o.heading % 360) + 360) % 360 : 0;
+        props.back().pitch = drawn != base ? ((o.pitch % 360) + 360) % 360 : 0;
+        props.back().bank = drawn != base ? ((o.bank % 360) + 360) % 360 : 0;
+        props.back().look = o.look;
+        objects.push_back({ iy + IsoObject::Depth(drawn->model), ix, land.ProjectY(iy, h), drawn, nullptr, 0, 0, -1, -1, 0, -1, int(props.size()) - 1 });
         LayShadows(u->second, x, y, (IsoObject::HalfWidth(model) - -IsoObject::HalfWidth(model)) / 2, IsoObject::Depth(model));
         if (const size_t before = lights.size(); addLight(PlacedObject{ o.type, x, y, o.z, {}, o.roll }, u->second), lights.size() > before)
             props.back().light = int(before);
@@ -2717,7 +2797,7 @@ namespace wow
             const size_t before = props.size();
             PlaceSceneryObject(o);
             // (round 581) its place in the loading, so "Scenery stays destroyed" knows it again at the next battle
-            if (props.size() > before) { props.back().keyX = int(o.x); props.back().keyY = int(o.y); }
+            if (props.size() > before) { props.back().keyX = int(o.x); props.back().keyY = int(o.y); props.back().keyType = o.type; }
         }
         // ActivateAll (0x47D030), after each object's start: one that answers vt+0x64 is taken out again (vt+0x78,
         // 0x4895A0, no explosion). For WScenery (0x489380), the street lamp (0x48F290), the pod's class (0x48F590:
@@ -2913,7 +2993,8 @@ namespace wow
         std::vector<std::array<int, 3>> out;
         if (!setup.sceneryStays) return out;
         for (const Circle& c : circles) if (c.fell) out.push_back({ c.type, c.x, c.y });
-        for (const Prop& p : props) if (p.fell && p.keyX >= 0 && p.circle < 0) out.push_back({ p.type, p.keyX, p.keyY });
+        // (the map edit panel: one replaced is known by the type the loading made it as)
+        for (const Prop& p : props) if (p.fell && p.keyX >= 0 && p.circle < 0) out.push_back({ p.keyType > 0 ? p.keyType : p.type, p.keyX, p.keyY });
         // (round 582) the landed pods still standing (this battle's and the kept ones; not the .nsb's own type 179s)
         for (const Prop& p : props)
             if (p.type == 0xB3 && p.keyX < 0 && p.circle < 0 && p.alive && !p.fell) out.push_back({ -0xB3, int(p.x), int(p.y) });
@@ -3018,6 +3099,26 @@ namespace wow
             holoPic.clear();
             EditorPlace(std::move(g));
             return std::nullopt;
+        }
+        // MODERN (docs/BATTLEMAP.md "The map edit panel") Y: the map edit panel at the side, shown or put away; while it's
+        // shown, Delete takes away what it has selected and Escape lets the selection go
+        // (in the 3D view the panel works there, the view made again after each edit; a 3D view that isn't running takes
+        // no clicks, so from one Y goes back to the battle's own view with the panel)
+        if (setup.editor && !setup.network && popup.empty() && key == SDLK_Y && !holo && !Dragging() && (!walk.on || walk.ride < 0))
+        {
+            if (walk.on && !walk.running) { WalkToggle(); if (!mapEdit.on) MapEditToggle(); return std::nullopt; }
+            MapEditToggle();
+            return std::nullopt;
+        }
+        if (mapEdit.on && setup.editor && !setup.network && popup.empty() && (!walk.on || walk.ride < 0) && !tool)
+        {
+            if (key == SDLK_DELETE && (mapEdit.selProp >= 0 || mapEdit.selUnit >= 0)) { MapEditAction(5 /* Delete */, 0); return std::nullopt; }
+            if (key == SDLK_ESCAPE && (mapEdit.list || mapEdit.picking || mapEdit.selProp >= 0 || mapEdit.selUnit >= 0))
+            {
+                if (mapEdit.list || mapEdit.picking) { mapEdit.list = 0; mapEdit.picking = false; }
+                else { mapEdit.selProp = mapEdit.selUnit = -1; }
+                return std::nullopt;
+            }
         }
         // (update 353, the save editor) in a game opened in the editor: Delete takes the selected groups off the field
         // (quietly, no explosion; gone from the war map and the save as units lost in a battle are), and Insert moves
@@ -3172,15 +3273,23 @@ namespace wow
         // (update 326, [Modern] "Walk about") F8 pauses the battle and walks it in first person; never in a network match
         // (round 544) Shift+F8 the same, looking down from above round the middle of the view (the orbit view; Ctrl+F8
         // is the editors' switch to the TEXT editor)
-        if (key == SDLK_F8 && setup.walkAbout && !setup.network && !lockstep)
+        // (the owner: "could there be a quick key press on a key to switch between the overhead 3d and 2d modes?") with
+        // [Modern] "3D Battleview" F8 goes between the two: into the 3D view from above, the battle running in it, as
+        // the battle opened; Shift+F8 walks it in first person
+        if (key == SDLK_F8 && (setup.walkAbout || setup.battle3D) && !setup.network && !lockstep)
         {
-            WalkToggle(!walk.on && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+            const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+            WalkToggle(!walk.on && (setup.battle3D ? !shift : shift));
             return std::nullopt;
         }
         if (walk.on && walk.orbit)
         {
             const bool fast = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0, ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
             const int step = fast ? 4 : 1;
+            // (the owner: "pressing the esc key seems to switch the view back to 2d") the battle in the 3D Battleview is
+            // the battle: Escape is its menu, as in the 2D view (F8 is what switches back)
+            if (key == SDLK_ESCAPE && walk.battleview) return Command{ MenuCommand, 0 };
+            if (WalkKeyHeld(key, true)) return std::nullopt;
             switch (key)
             {
             case SDLK_ESCAPE: WalkToggle(); break;
@@ -3248,6 +3357,7 @@ namespace wow
         {
             const bool fast = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
             const int step = fast ? 4 : 1;
+            if (WalkKeyHeld(key, false)) return std::nullopt;
             switch (key)
             {
             case SDLK_V: WalkSwitch(); break;      // (round 544) up to the view from above, round the point ahead
@@ -3331,7 +3441,13 @@ namespace wow
         if (walk.on)
         {
             walk.rawHx = HudX(px); walk.rawHy = HudY(py);
+            walk.mousePx = px; walk.mousePy = py;
             if (!walk.running || walk.leaving) return;
+            {
+                // ([Modern] "3D middle mouse rotation" off: the middle button does nothing here)
+                const bool held = setup.middleTurn3D && ((SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MMASK) != 0 || std::getenv("WOWENGINE_WALK_MIDDLE_HELD"));
+                if (WalkTurnDrag(px, py, held)) return;
+            }
             if (WalkRawMouse(px, py))
             {
                 // (round 550) over the popup or the Build List: the panels' own hover, the mouse as it is
@@ -3344,6 +3460,8 @@ namespace wow
                 return;
             }
             if (walk.ride >= 0) return;         // (riding: the sight is the unit's, the mouse only for the panels)
+            if (mapEdit.on && setup.editor && !setup.network && popup.empty() && !walk.boxDown && MapEditWalkMove(px, py)) return;
+            if (WalkBoxMove(px, py)) return;
             if (!WalkOnPanels(px, py) && !WalkMouse(px, py, tool.has_value(), tool.has_value())) return;
         }
         // (the mouse comes in the picture's pixels: the panels are hit in their space, the land in its view)
@@ -3369,6 +3487,7 @@ namespace wow
         if (popupHover >= 0 && popupHover != was) sounds.push_back(0x194);
         // 0x80F1 with the item's command (0x433330): its row opened out, the others closed
         if (popupHover >= 0) popupOpenRow = popup[size_t(popupHover)].row;
+        if (mapEdit.on && setup.editor) MapEditMove();     // (MODERN: the map edit panel's drag and brush)
     }
 
     // 0x484DF0: with the mouse within 4 pixels of an edge (32 in a window), the view moves by the mouse's distance
@@ -3376,11 +3495,10 @@ namespace wow
     void BattleMap::EdgeScroll()
     {
         if (mouseX < 0 || !popup.empty()) return;
+        if (mapEdit.on && setup.editor && MapEditRect().Contains(hudMouseX, hudMouseY)) return;     // (MODERN: not over the map edit panel)
         const int margin = Screen::windowed ? 32 : Screen::scrollBorder, W = viewW, H = viewH;    // 0x484E2C (update 304: the setting)
         if (mouseX > margin && mouseX < W - margin && mouseY > margin && mouseY < H - margin) return;
-        // (round 628, a player's notes) [Screen] "Scroll Speed" (dword_4BA058), as the war map: 0x484DF0 serves both
-        // views; the battle map had the default's 40 written in, so the Options slider didn't reach it
-        const int div = std::max(1, (W / 2) / std::max(1, Screen::scrollSpeed));
+        const int div = (W / 2) / 40;
         ScrollTo(scrollX - (W / 2 - mouseX) / div, scrollY - (H / 2 - mouseY) / div);
     }
 
@@ -3439,6 +3557,13 @@ namespace wow
         // (update 326: walking about, the battle paused; round 548: or running on round it, P)
         // (round 551, V034-PLAN.md 4.4) [Modern] "Watch in 3D": a demo battle or a replay opens in the 3D view from
         // above, the battle running and the camera following the fighting (C); Escape or F8 back to the battle's own
+        // (V034-PLAN.md 4.3) [Modern] "3D Battleview": the battle opens in the 3D view, running, from the battle's own angle
+        if (setup.battle3D && !setup.watch3D && !walk.battleviewStarted && !walk.on && !setup.network && !lockstep)
+        {
+            walk.battleviewStarted = true;
+            WalkToggle(true);
+            SDL_Log("Walk about: this battle in the 3D view ([Modern] \"3D Battleview\")");
+        }
         if (setup.watch3D && !walk.watchStarted && !walk.on && !setup.network && !lockstep)
         {
             walk.watchStarted = true;
@@ -3447,6 +3572,7 @@ namespace wow
             SDL_Log("Walk about: watching this battle in 3D ([Modern] \"Watch in 3D\")");
         }
         if (walk.on) { WalkUpdate(); if (!walk.on || !walk.running || walk.glideLeft > 0) return; }
+        if (mapEdit.on && setup.editor && !setup.network) MapEditTick();      // (MODERN: the map edit panel's brush)
         if (editorPaused && setup.editor && !setup.network) { PausedUpdate(); return; }   // (round 480: the editor's pause)
         if (watchPaused && !setup.network) { PausedUpdate(); return; }      // (round 572: a demo battle held)
         // (round 551, the owner: "can use the time progression clock from the warmap in the battlemap for the replay
@@ -3645,8 +3771,6 @@ namespace wow
             for (Turret& t : units[i].turrets) TurretTick(units[i], t);
             for (Gun& g : units[i].guns) GunTick(i, g);
             PoseParts(units[i]);
-            // (round 628) a post's update (0x48C5F0): the object's (0x496560), then its power (0x48C650)
-            if (units[i].fenceOf >= 0) PostPowerTick(units[i]);
         }
         PoseLightViews();
         // the groups (0x483B70, the chase first): each went on the same list as it was made (the constructor 0x480190,
@@ -3865,7 +3989,7 @@ namespace wow
             if ((m(44) || m(45)) && in({ 0x50, 0x51, 0x52 })) return true;
             // the command building of the battle's kind: the Martian Base (0x33E) where it's 3, else the
             // Communications Centre (0x78)
-            return (m(2) || m(3)) && warmap::IsCommandBuilding(t, setup.sector, false);     // (round 625: by the earth's homes)
+            return (m(2) || m(3)) && t == (setup.sector == 3 ? 0x33E : 0x78);
         default: return false;
         }
     }
@@ -3917,15 +4041,7 @@ namespace wow
             add(0x80CE, 1, 0x34D, 0x472);
         }
         if (!still) add(0x80CE, 0, 0x34C, 0x471);
-        // (round 628) Retreat also asks that the sector isn't quiet (0x43D010, as Build above: both sides still
-        // have something in it), so it isn't offered once the other side is gone
-        bool bothSides = false;
-        {
-            bool ours = false, theirs = false;
-            for (const Unit& u : units) (u.players ? ours : theirs) = true;
-            bothSides = ours && theirs;
-        }
-        if (!still && battleOn && bothSides && !rpoints.empty()) add(0x80CE, 0x80B7, 0x2D, 0x479);
+        if (!still && battleOn && !rpoints.empty()) add(0x80CE, 0x80B7, 0x2D, 0x479);
         add(0x80CE, 0x8067, 0x34B, 0x46F);
         if (armed) add(0x80F3, 0x80ED, 0x1E, 0x48A);
         struct Special { int command, icon, text; };
@@ -3960,6 +4076,10 @@ namespace wow
         if (down && ReplayClockClick(HudX(px), HudY(py))) return std::nullopt;
         if (walk.on && (!walk.running || walk.leaving)) return std::nullopt;
         if (walk.on) { walk.rawHx = HudX(px); walk.rawHy = HudY(py); }
+        // (MODERN, the map edit panel) its buttons, and its tools on the land under the 3D view's mouse
+        if (walk.on && mapEdit.on && setup.editor && !setup.network && !holo && popup.empty() && !infoPage && !endBox && !Dragging() &&
+            !walk.boxReplay && MapEditWalkMouse(px, py, down))
+            return std::nullopt;
         if (walk.on && WalkRawMouse(px, py)) {}     // (round 550) the popup, the Build List: hit as they are
         else if (walk.on && walk.ride >= 0)
         {
@@ -3977,6 +4097,7 @@ namespace wow
                 return std::nullopt;
             }
         }
+        else if (std::optional<Command> boxed; walk.on && WalkBoxButton(px, py, down, boxed)) return boxed;
         else if (walk.on && !WalkMouse(px, py, down)) return std::nullopt;
         const int x = ViewX(px), y = ViewY(py);       // the land's view
         const int hx = HudX(px), hy = HudY(py);       // the panels' space
@@ -3993,6 +4114,9 @@ namespace wow
             if (!down) EditorDragDrop();
             return std::nullopt;
         }
+        // (MODERN, the map edit panel) its buttons, and the land's presses for its tools
+        if (mapEdit.on && setup.editor && !setup.network && !holo && popup.empty() && !walk.on && MapEditMouse(px, py, down))
+            return std::nullopt;
         if (setup.editor && !setup.network && down && !holo && popup.empty() && !walk.on && (SDL_GetModState() & SDL_KMOD_CTRL)
             && EditorDragStart(x, y, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0))
             return std::nullopt;
@@ -4257,10 +4381,6 @@ namespace wow
         if (const int i = PopupItemAt(HudX(x), HudY(y)); i >= 0) return 100 + i;
         if (setup.build && setup.build->WindowOpen())
             if (const int hit = setup.build->WindowHit(HudX(x), HudY(y)); hit >= 200 && hit < 400) return 10000 + hit;
-        // (round 628) a retreat arrow's tooltip (0x487580): sprintf("%s %s") of text 0x518 and the name of the
-        // sector it leads to (text sector+2), so the arrows can be told for what they are
-        if (popup.empty() && !InMinimap(HudX(x), HudY(y)) && GroupIconAt(HudX(x), HudY(y)) < 0)
-            if (const int k = MarkerAt(ViewX(x), ViewY(y)); k >= 0) return 20000 + k;
         return -1;
     }
 
@@ -4274,12 +4394,6 @@ namespace wow
     std::string BattleMap::TipText(int owner, int) const
     {
         if (owner >= 100 && size_t(owner - 100) < popup.size()) return res.String(popup[size_t(owner - 100)].text);
-        if (owner >= 20000)
-        {
-            const size_t k = size_t(owner - 20000);
-            if (k >= rpoints.size()) return {};
-            return res.String(0x518) + " " + res.String(warmap::NameText(rpoints[k].sector));
-        }
         if (owner >= 10000 && setup.build && setup.build->WindowOpen()) return setup.build->WindowTip(owner - 10000);
         return {};
     }
@@ -4362,15 +4476,7 @@ namespace wow
         TerrainView::Window window;
         // the lights as the models' faces see them (0x49ED90): their level the landscape's .INT table at the
         // intensity they have now x 256 (+0x48, 0x40CB10)
-        std::vector<WofInstance::PointSource> faceLights;
-        for (const Light& l : lights)
-        {
-            if (!l.alive) continue;
-            const float now = l.fading ? l.current : l.intensity;
-            int at = int(std::clamp(double(now) * 256.0, 0.0, 255.0));
-            const float level = levels.size() >= 256 ? float(levels[size_t(at)]) : float(at);
-            faceLights.push_back({ l.x, l.y, l.z, l.range, level });
-        }
+        const std::vector<WofInstance::PointSource> faceLights = FaceLights();
         std::vector<BeamItem> beams;
         BuildBeams(beams);
         size_t nextBeam = 0;
@@ -4452,72 +4558,8 @@ namespace wow
                     continue;
                 }
                 const IobModel& m = o.model->model;
-                // 0x4113F0: the two nearest lights (dword_4B8E28) whose ranges reach the object (its point, +0x38..+0x3C,
-                // within the range + its radius +0x3E, the octagonal distance, each further than the last) add to a
-                // copy of its levels at their level x [Game] "ISO Brightness" (0.5), at most 63 x its level / 255
-                // (255 here: cap 63)
-                // its base lights at the renderer's level (0x49E2C0 -> 0x49DF40 when the fog changes it): made once
-                // for each model and level
-                const std::vector<uint8_t>* base = &o.model->lights;
-                if (o.bright != 255)
-                {
-                    auto& cached = isoLights[{ o.model, o.bright }];
-                    if (cached.empty()) cached = IsoObject::BaseLights(m, sun, levels, o.bright);
-                    base = &cached;
-                }
-                const std::vector<uint8_t>* use = base;
                 std::vector<uint8_t> lit;
-                if (!faceLights.empty())
-                {
-                    int ox = 0, oy = 0, oz = 0, radius = 0, type = -1;
-                    if (o.prop >= 0 && size_t(o.prop) < props.size())
-                    {
-                        const Prop& pr = props[size_t(o.prop)];
-                        ox = int(pr.x); oy = int(pr.y); oz = land.HeightAt(ox, oy) + int(pr.z); type = pr.type;
-                    }
-                    else if (o.unit >= 0 && size_t(o.unit) < units.size())
-                    {
-                        const Unit& un = units[size_t(o.unit)];
-                        ox = int(un.x); oy = int(un.y); oz = land.HeightAt(ox, oy) + int(un.drive.lift); type = un.type;
-                        // a part is an object of its own (0x47EE10): it is lit from its own point (the unit's plus
-                        // its offset, on the unit's ground) with its own type's radius, not the unit's (past the
-                        // type's parts: AddCorners' markers, type 0x17B)
-                        if (o.part >= 0)
-                        {
-                            auto ut = setup.units->find(un.type);
-                            const int count = ut == setup.units->end() ? 0 : int(ut->second.parts.size());
-                            type = o.part < count ? ut->second.parts[size_t(o.part)].a : 0x17B;
-                            for (const Attached& at : un.attached)
-                                if (at.part == o.part) { ox += at.ox; oy += at.oy; oz += at.oz; break; }
-                        }
-                    }
-                    if (type >= 0)
-                    {
-                        radius = Radius44(type);
-                        int last = -1;
-                        for (int n = 0; n < 2; n++)
-                        {
-                            int best = 1000000;
-                            const WofInstance::PointSource* pick = nullptr;
-                            for (const WofInstance::PointSource& l : faceLights)
-                            {
-                                const int d = Octagonal(ox, oy, l.x & 0xFFFF, l.y & 0xFFFF);
-                                if (d < (l.range & 0xFFFF) + radius && d < best && d > last) { best = d; pick = &l; }
-                            }
-                            last = best;
-                            if (!pick) break;
-                            if (lit.empty()) lit = *base;
-                            // at most max(8, ftol(the level / 255 x 63)) (0x4111B0)
-                            // the object's height is taken a quarter of the model's (header 0x12) up (0x41141C:
-                            // sar 2, added before the lights are picked), so a lamp at the foot of a tall
-                            // model is under the point it's lit from and its top stays dark
-                            IsoObject::AddPointLight(m, lit, ox - (pick->x & 0xFFFF), oy - (pick->y & 0xFFFF), oz + (m.field12 >> 2) - (pick->z & 0xFFFF),
-                                                     int(pick->level * setup.isoBrightness), pick->range & 0xFFFF, radius,
-                                                     int(float(o.bright) * (1.0f / 255.0f) * 63.0f));
-                        }
-                        if (!lit.empty()) use = &lit;
-                    }
-                }
+                const std::vector<uint8_t>* use = &IsoLit(o, faceLights, lit);
                 IsoObject::Draw(m, *use, o.x - IsoObject::HalfWidth(m) - scrollX, o.y + IsoObject::OffsetY(m) - scrollY,
                                 *shade, dither, t);
             }
@@ -4532,11 +4574,14 @@ namespace wow
         DrawWires(canvas);
         DrawSelection(canvas);
         DrawPlacing(canvas);
+        static const bool alignOverlay = std::getenv("WOWENGINE_WALK_ALIGN") != nullptr;
+        if (alignOverlay) DrawWalkAlign(canvas);    // (the 3D view's building meshes over the battle's view, to compare)
         DrawHolo(canvas);
         DrawLabels(canvas);
         DrawRiders(canvas);     // (round 573)
         DrawNodes(canvas);
         DrawSites(canvas);
+        DrawMapEditLand(canvas);        // (MODERN: the map edit panel's selection and brush)
     }
 
     // (the game draws the group icons before the sunken units' labels; the labels are on the land, so with a zoom
@@ -4571,14 +4616,10 @@ namespace wow
                         }
                     }
                 }
-                const int pw = std::max(1, miniPicture->width), ph = std::max(1, miniPicture->height);
-                const int dotSize = bigMap ? std::max(2, 2 * miniW / pw) : 2;
-                for (const Dot& d : dots)       // (round 634: the picture's pixels to the drawn size's)
-                {
-                    const int dx = miniX + d.x * miniW / pw, dy = miniY + d.y * miniH / ph;
+                const int dotSize = bigMap ? std::max(2, 2 * miniW / std::max(1, miniPicture->width)) : 2;
+                for (const Dot& d : dots)
                     for (int j = 0; j < dotSize; j++)
-                        for (int i = 0; i < dotSize; i++) plot(dx + i, dy + j, d.colour);
-                }
+                        for (int i = 0; i < dotSize; i++) plot(miniX + d.x + i, miniY + d.y + j, d.colour);
                 const int x0 = miniX + rectX, y0 = miniY + rectY, x1 = x0 + rectW - 1, y1 = y0 + rectH - 1;
                 for (int x = x0; x <= x1; x++) { plot(x, y0, rectColour); plot(x, y1, rectColour); }
                 for (int y = y0; y <= y1; y++) { plot(x0, y, rectColour); plot(x1, y, rectColour); }
@@ -4595,6 +4636,7 @@ namespace wow
             canvas.DrawString(0x72, res.String(enginetext::BtPaused), { 8, canvas.Height() - 20, canvas.Width() - 16, 14 }, TextCentreX);
         // the Build List (a child of the view, 0x460B00)
         if (setup.build && setup.build->WindowOpen()) setup.build->DrawWindow(canvas);
+        if (mapEdit.on && setup.editor && (!walk.on || (walk.running && walk.ride < 0))) DrawMapEdit(canvas);     // (MODERN: the map edit panel)
         // the popup over everything, each item's next frame under the mouse
         for (size_t i = 0; i < popup.size(); i++)
         {
@@ -4839,10 +4881,6 @@ namespace wow
         }
         endBox = box;
         popup.clear();
-        // (round 635) the box takes the mouse: a drag on the minimap or a selection box under way is let go, or the
-        // box would swallow the button's release and the view go on following the mouse
-        miniDrag = false;
-        dragging = boxActive = false;
     }
 
     // *Provisional*: a unit that died while others of its object live on isn't told (the game takes it out of the
@@ -4854,22 +4892,8 @@ namespace wow
         for (const Unit& u : units)
             if (u.ref >= 0 && size_t(u.ref) < setup.groups.size() && u.slot >= 0 && setup.groups[size_t(u.ref)].ref >= 0)
                 // (round 570) a place on a larger made map given back on the war map's scale
-            {
                 out.push_back({ setup.groups[size_t(u.ref)].ref, u.slot, std::max(1, u.health), Scaled() ? float(u.x / setup.scaleX) : u.x,
                                 Scaled() ? float(u.y / setup.scaleY) : u.y, (u.vehicle && !u.leaving) || u.editorMoved });
-                // (round 628) 0x490F10, the map left (0x439ED0 stops every object): a vehicle with a route that's still
-                // going (+0x188 bit 13) has its target set to the route's last node (in world units, as 0x483590's flag)
-                if (u.vehicle && !u.leaving && (u.drive.flags & 0x2000) && u.drive.route && !u.drive.route->nodes.empty())
-                {
-                    const RouteNode& last = u.drive.route->nodes.back();
-                    const int32_t cell = land.Cell(), half = land.HalfCell();
-                    const float gx = float(int32_t(int64_t(last.x) * cell - half) >> 16), gy = float(int32_t(int64_t(last.y) * cell - half) >> 16);
-                    UnitHealth& h = out.back();
-                    h.goal = true;
-                    h.gx = Scaled() ? float(gx / setup.scaleX) : gx;
-                    h.gy = Scaled() ? float(gy / setup.scaleY) : gy;
-                }
-            }
         // (round 573) riders still aboard: their health as it came in (untouched aboard), no place
         for (const Aboard& a : aboard)
             if (const Unit& u = a.unit; u.savedHealth > 0 && u.ref >= 0 && size_t(u.ref) < setup.groups.size() && u.slot >= 0 && setup.groups[size_t(u.ref)].ref >= 0)
@@ -5706,7 +5730,7 @@ namespace wow
         }
         const Terrain& t = editTerrain;
         landmaker::Land l{ t.width, t.height, t.heights, t.tiles, int32_t(t.header[9]), int32_t(t.header[10]), int32_t(t.header[11]) };
-        Terrain nt = Terrain::Load(landmaker::WriteClsAligned(l, *editGround, editGroundTop, &t), t.tiles);
+        Terrain nt = Terrain::Load(landmaker::WriteClsAligned(l, *editGround, editGroundTop, &t, editOriginal ? &*editOriginal : nullptr), t.tiles);
         std::vector<uint8_t> scorch = land.Scorched();
         land = Landscape::Create(nt, Landscape::Tweaks{ setup.maxSlope, setup.noBuildBorder });
         land.SetScorched(std::move(scorch));

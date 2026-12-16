@@ -75,13 +75,16 @@ namespace WoWViewer
         public int LitTriCount { get; init; }   // [0x06] lit triangles per pass
         public int AnimatedFlag { get; init; }   // [0x0A] 0=static, 1=animated
         public int HalfWidthScale { get; init; }   // [0x0E] canvas pixel width
-        public int YOffsetScale { get; init; }   // [0x12]
-        public int HeightScale { get; init; }   // [0x16] canvas pixel height
+        public int HeightScale { get; init; }   // [0x12] canvas pixel height
+        public int YOffsetScale { get; init; }   // [0x16] y offset the patches are drawn from, and the
+                                                 // word IsoObject::Depth is built from
         public int BspSectionSize { get; init; }   // [0x1A] = FaceCount × 6
         public int NormalsEndOffset { get; init; }   // [0x1E] relative to 0x22
 
         // ── Geometry ───────────────────────────────────────────────────────────
         /// <summary>Vertex positions. int16 triplets (x,y,z) in world units.</summary>
+        // the models's points: x across, y its height (up negative, as the engine's IobModel has it),
+        // z its depth. These are not normals, whatever the old name said.
         public (short Nx, short Ny, short Nz)[] BspPlanes { get; init; } = [];
 
         /// <summary>Compressed surface normals for lighting; int8 triplets, stored inward.</summary>
@@ -101,6 +104,29 @@ namespace WoWViewer
         public byte[] TexData { get; init; } = [];
         public int TexHeight { get; init; }
         public int PatchDataBase { get; init; }  // always 0; kept for clarity
+    }
+
+    // One patch's pixel box in the picture, the least and most pixel it draws. Used by the 2D view
+    // and by the 3D view's IOB fit, which needs to know where each patch is drawn.
+    public readonly record struct PatchBox(int X0, int Y0, int X1, int Y1)
+    {
+        public bool Empty => X1 < X0 || Y1 < Y0;
+    }
+
+    // An IOB model's picture as the patches draw it: palette indices on a canvas whose origin is
+    // the least x and y any patch reaches (so a patch may sit at a negative x or y), with each
+    // patch's pixel box kept. This is the layout the engine's IobModel::Picture uses, and the 3D
+    // view's fit measures every patch box against it.
+    public sealed class IobPicture
+    {
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public int MinX { get; init; }
+        public int MinY { get; init; }
+        // the palette index per pixel, row major from MinY down, 0 transparent
+        public byte[] Indices { get; init; } = [];
+        // the pixel box of each patch, in the picture's own coordinates (not shifted by MinX/MinY)
+        public PatchBox[] Boxes { get; init; } = [];
     }
 
     public record PatchInfo(
@@ -128,9 +154,12 @@ namespace WoWViewer
             int litTriCount = BitConverter.ToInt32(data, 0x06);
             int animatedFlag = BitConverter.ToInt32(data, 0x0A);
             int halfWidthScale = BitConverter.ToInt32(data, 0x0E);
-            int yOffsetScale = BitConverter.ToInt32(data, 0x12); // wrong offset - confirmed 0x16, not 0x12 (COTTFACT smokestack layering bug, Sept 2026)
-            int heightScale = BitConverter.ToInt32(data, 0x12); //??
-            //int heightScale = BitConverter.ToInt32(data, 0x16); // this was wrong
+            // the two words this used to read from the same offset: 0x12 is the picture's height in
+            // pixels and 0x16 is the y offset the game draws the patches from. The engine's own
+            // IobModel::Load settles it (height = field12, field16 = OffsetY), and IsoObject::Depth
+            // is built from field16, so the offsets are fixed here to match.
+            int heightScale = BitConverter.ToInt32(data, 0x12);
+            int yOffsetScale = BitConverter.ToInt32(data, 0x16);
             int bspSectionSize = BitConverter.ToInt32(data, 0x1A);
             int normalsEndOffset = BitConverter.ToInt32(data, 0x1E);
 
@@ -320,33 +349,10 @@ namespace WoWViewer
             DecodePatchesToCanvas(model, canvas, W, H);
 
             // Palette → ARGB
+            int[] colours = PaletteArgb(palData, shadeData);
             var pixels = new int[W * H];
             for (int i = 0; i < canvas.Length; i++)
-            {
-                byte idx = canvas[i];
-                if (idx == 0) { pixels[i] = 0; continue; }
-
-                int r, g, b;
-                if (shadeData != null && shadeData.Length >= idx * 2 + 2)
-                {
-                    // SHH level-0 slice: 256 × RGB565
-                    int rgb565 = shadeData[idx * 2] | (shadeData[idx * 2 + 1] << 8);
-                    int rv = (rgb565 >> 11) & 0x1F; r = (rv << 3) | (rv >> 2);
-                    int gv = (rgb565 >> 5) & 0x3F; g = (gv << 2) | (gv >> 4);
-                    int bv = rgb565 & 0x1F; b = (bv << 3) | (bv >> 2);
-                }
-                else
-                {
-                    // PAL: 6-bit RGB → 8-bit
-                    r = palData.Length > idx * 3 + 2 ? palData[idx * 3] : 0;
-                    g = palData.Length > idx * 3 + 2 ? palData[idx * 3 + 1] : 0;
-                    b = palData.Length > idx * 3 + 2 ? palData[idx * 3 + 2] : 0;
-                    r = Math.Min(r * 4, 255);
-                    g = Math.Min(g * 4, 255);
-                    b = Math.Min(b * 4, 255);
-                }
-                pixels[i] = (255 << 24) | (r << 16) | (g << 8) | b;
-            }
+                pixels[i] = colours[canvas[i]];
 
             var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
             var bmpData = bmp.LockBits(new Rectangle(0, 0, W, H),
@@ -354,6 +360,153 @@ namespace WoWViewer
             Marshal.Copy(pixels, 0, bmpData.Scan0, pixels.Length);
             bmp.UnlockBits(bmpData);
             return bmp;
+        }
+
+        /// <summary>
+        /// The 256 colours a palette index stands for, as 0xAARRGGBB. Index 0 is see-through.
+        ///
+        /// BM.PAL stores 6-bit VGA DAC values, 0 to 63, which the engine's own Palette::Load masks
+        /// with 63 and multiplies by 4 to reach the full range. That is checked against the real
+        /// file: decompressed, BM.PAL is 66304 bytes and the highest byte in its 256 colour table is
+        /// 63, with nothing above it. Reading those bytes as full 8-bit RGB, as an earlier version
+        /// here did, made every colour a quarter as bright as it should be, which is why the 3D view
+        /// drew the buildings as near-black shapes. A shade table (an .SHH file) turns the palette
+        /// into a 256 word RGB565 ramp instead; the editor passes null and draws at full light.
+        /// </summary>
+        public static int[] PaletteArgb(byte[] palData, byte[]? shadeData = null)
+        {
+            var colours = new int[256];
+            for (int idx = 1; idx < 256; idx++)
+            {
+                int r = 0, g = 0, b = 0;
+                if (shadeData != null && shadeData.Length >= idx * 2 + 2)
+                {
+                    // an SHH file's level 0 slice: 256 RGB565 words
+                    int rgb565 = shadeData[idx * 2] | (shadeData[idx * 2 + 1] << 8);
+                    int rv = (rgb565 >> 11) & 0x1F; r = (rv << 3) | (rv >> 2);
+                    int gv = (rgb565 >> 5) & 0x3F; g = (gv << 2) | (gv >> 4);
+                    int bv = rgb565 & 0x1F; b = (bv << 3) | (bv >> 2);
+                }
+                else if (palData.Length >= idx * 3 + 3)
+                {
+                    r = (palData[idx * 3] & 63) * 4;
+                    g = (palData[idx * 3 + 1] & 63) * 4;
+                    b = (palData[idx * 3 + 2] & 63) * 4;
+                }
+                colours[idx] = (255 << 24) | (r << 16) | (g << 8) | b;
+            }
+            return colours;
+        }
+
+        /// <summary>
+        /// The model's picture as the patches draw it: every patch's rows walked, its pixel box
+        /// kept, and each see-through pixel beside a drawn one filled from it (twice, which closes
+        /// the pixel or two of slack a patch box leaves). This is the engine's IobModel::Picture
+        /// layout, so a patch may sit at a negative x or y and the canvas is sized to the furthest
+        /// any patch reaches. Null when the model draws nothing.
+        /// </summary>
+        public static IobPicture? DecodePicture(IobModel model)
+        {
+            if (model.Patches.Length == 0 || model.TexData.Length == 0) return null;
+
+            var boxes = new PatchBox[model.Patches.Length];
+            for (int i = 0; i < boxes.Length; i++)
+                boxes[i] = new PatchBox(int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
+
+            int minX = 0, minY = 0, maxX = 0, maxY = 0;
+            EachPixel(model, (i, x, y, _) =>
+            {
+                var box = boxes[i];
+                boxes[i] = new PatchBox(Math.Min(box.X0, x), Math.Min(box.Y0, y),
+                                        Math.Max(box.X1, x), Math.Max(box.Y1, y));
+                minX = Math.Min(minX, x); minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x + 1); maxY = Math.Max(maxY, y + 1);
+            });
+
+            int w = maxX - minX, h = maxY - minY;
+            if (w <= 0 || h <= 0) return null;
+
+            var indices = new byte[w * h];
+            EachPixel(model, (_, x, y, c) =>
+            {
+                int px = x - minX, py = y - minY;
+                if ((uint)px < (uint)w && (uint)py < (uint)h) indices[py * w + px] = c;
+            });
+
+            // the crack fill: an empty pixel takes the colour of a drawn neighbour, twice over, so a
+            // texture sample a pixel outside its patch still lands on the building not on a hole
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var next = (byte[])indices.Clone();
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        if (indices[y * w + x] != 0) continue;
+                        if (x + 1 < w && indices[y * w + x + 1] != 0) { next[y * w + x] = indices[y * w + x + 1]; continue; }
+                        if (x > 0 && indices[y * w + x - 1] != 0) { next[y * w + x] = indices[y * w + x - 1]; continue; }
+                        if (y + 1 < h && indices[(y + 1) * w + x] != 0) { next[y * w + x] = indices[(y + 1) * w + x]; continue; }
+                        if (y > 0 && indices[(y - 1) * w + x] != 0) { next[y * w + x] = indices[(y - 1) * w + x]; }
+                    }
+                indices = next;
+            }
+
+            return new IobPicture
+            {
+                Width = w, Height = h, MinX = minX, MinY = minY,
+                Indices = indices, Boxes = boxes,
+            };
+        }
+
+        /// <summary>
+        /// Walks every patch's rows and reports each pixel it draws: (patch index, x, y, colour).
+        /// A row is [skip][run], a run of bit 7 set repeats one colour byte and otherwise lists its
+        /// colour bytes, and [0][0] or the next patch's data ends the patch. The x and y are the
+        /// patch's screen place plus the row's skip and the row number, as the game draws them.
+        /// </summary>
+        private static void EachPixel(IobModel model, Action<int, int, int, byte> emit)
+        {
+            byte[] raw = model.TexData;
+            if (raw.Length == 0) return;
+
+            // each patch ends at the next patch's data or at the end of the file
+            var starts = new List<int>(model.Patches.Length + 1);
+            foreach (var p in model.Patches) starts.Add(p.PatchOffset);
+            starts.Sort();
+            var bounds = new List<int>(starts.Count + 1);
+            foreach (int offset in starts)
+                if (bounds.Count == 0 || bounds[^1] != offset) bounds.Add(offset);
+            bounds.Add(raw.Length);
+
+            for (int i = 0; i < model.Patches.Length; i++)
+            {
+                var patch = model.Patches[i];
+                int pos = patch.PatchOffset;
+                if (pos < 0 || pos >= raw.Length) continue;
+
+                int end = raw.Length;
+                foreach (int offset in bounds)
+                    if (offset > patch.PatchOffset) { end = offset; break; }
+
+                int row = 0;
+                while (pos + 1 < end)
+                {
+                    int skip = raw[pos++], run = raw[pos++];
+                    if (skip == 0 && run == 0) break;
+                    int count = run & 0x7F;
+                    if ((run & 0x80) != 0)
+                    {
+                        if (pos >= end) break;
+                        byte colour = raw[pos++];
+                        for (int k = 0; k < count; k++) emit(i, patch.ScreenX + skip + k, patch.ScreenY + row, colour);
+                    }
+                    else
+                    {
+                        for (int k = 0; k < count && pos < end; k++)
+                            emit(i, patch.ScreenX + skip + k, patch.ScreenY + row, raw[pos++]);
+                    }
+                    row++;
+                }
+            }
         }
 
         /// <summary>

@@ -134,7 +134,7 @@ set_source_files_properties(third_party/stb_vorbis.c third_party/cgltf.c third_p
 # in its version manifest so saves, records and builds name it. (Round 418, the owner: the version chain kept in order:
 # it's the round's number, raised with each zip, and tests/CoreTests.cpp checks it against docs/PATCHNOTES.md's newest
 # entry and SIEVE-UPDATES.md's newest row, so the three can't drift apart again; it had stood at 370 since round 370.)
-set(WOWENGINE_UPDATE 636)
+set(WOWENGINE_UPDATE 624)
 configure_file(src/Version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h @ONLY)
 
 # --- installer: copies the game from the discs or their images and rips the music (no SDL) ---
@@ -164,6 +164,7 @@ if(WOW_BUILD_TESTS)
         tests/TextureTests.cpp
         tests/SkirmishTests.cpp
         tests/HooksTests.cpp
+        tests/SceneryTests.cpp
     )
     target_link_libraries(wowtests PRIVATE wowcore wowinstall)     # (round 558: the install's playlist)
     target_include_directories(wowtests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../WoWPatches/Common)
@@ -220,6 +221,7 @@ if(TARGET SDL3::SDL3)
         src/platform/Narration.cpp
         src/platform/Sound.cpp
         src/platform/Discord.cpp
+        src/platform/Gpu3D.cpp
         src/frontend/ResearchScreen.cpp
         src/frontend/Resources.cpp
         src/frontend/Canvas.cpp
@@ -268,6 +270,7 @@ if(TARGET SDL3::SDL3)
     src/battlemap/Orders.cpp
     src/battlemap/Textures.cpp
     src/battlemap/Fences.cpp
+    src/battlemap/MapEdit.cpp
         src/warmap/WarMap.cpp
         src/warmap/Production.cpp
         src/warmap/BuildWindow.cpp
@@ -291,6 +294,15 @@ if(TARGET SDL3::SDL3)
     if(WIN32)
         # the programs' icon (the game's own, as WoWLauncher's C# build has it)
         target_sources(WoWEngine PRIVATE resources/WoWEngine.rc)
+    endif()
+
+    # (V034-PLAN.md 4.3, the GPU's drawing) wowgputest: Walk about's 3D picture drawn by the software (core/Raster3D)
+    # and through SDL_GPU (platform/Gpu3D), the two compared; passes (skipped) where there's no GPU device
+    if(WOW_BUILD_TESTS)
+        add_executable(wowgputest tests/GpuTests.cpp src/platform/Gpu3D.cpp)
+        target_link_libraries(wowgputest PRIVATE wowcore SDL3::SDL3)
+        target_include_directories(wowgputest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        add_test(NAME gpu COMMAND wowgputest)
     endif()
 
     # WoWLauncher: installs the game from the discs, then starts it as the Human or Martian side

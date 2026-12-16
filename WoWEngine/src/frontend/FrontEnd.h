@@ -61,8 +61,8 @@ namespace wow
     {
     public:
         // (round 385) the groups of keys the Keys screen shows and [Keys] binds, each paged by its count (Keys.cpp)
-        struct KeyAction { const char* name; int key; int text; int arg = 0; };   // arg: (round 629) a number for the text's %s
-        enum { KeysWar = 0, KeysBattle = 1, KeysBattleEditor = 2, KeysWarEditor = 3, KeysWalk = 4, KeysDrawing = 5, KeysEvery = 6, KeyGroups = 7 };   // (round 632: walk about, the drawing; 633: every key)
+        struct KeyAction { const char* name; int key; int text; };
+        enum { KeysWar = 0, KeysBattle = 1, KeysBattleEditor = 2, KeysWarEditor = 3, KeyGroups = 4 };
         static const std::vector<KeyAction>& KeyActions(int group);
         FrontEnd(Resources& res, FrontEndSettings settings, Settings& ini, const GameFiles& files);
         ~FrontEnd() { if (live == this) live = nullptr; }
@@ -102,16 +102,16 @@ namespace wow
             }
         }
         void OnKey(int sdlKey);
-        void OnKeyUp(int sdlKey);
-        // (round 629, a player's notes: "locking the mouse") [Modern] "Lock mouse": 0 never, 1 on the war map and the
-        // battle map, 2 always; the window keeps the pointer (SDL_SetWindowMouseGrab), so edge scrolling works on a
-        // second screen or in a window
-        bool MouseLockWanted() const;
+        void OnKeyUp(int sdlKey) { if (screen) screen->OnKeyUp(sdlKey); }
         void OnText(const char* utf8) { if (MenuEditText(utf8)) return; if (NetText(utf8)) return; if (screen) screen->OnText(utf8); }
         void OnMouseMove(int x, int y);
         void OnMouseLeave() { mouseInside = false; }
         // Draw the game's own mouse cursor (on by default; [WoW Engine] "System Cursor" = 1 uses the system's)
         bool GameCursor() const { return !ini.GetBool("WoW Engine", "System Cursor", false); }
+        // (V034-PLAN.md 4.3, the owner: "make sure the main mouse pointer is hardware drawn") the game's pointer given
+        // to the system as its cursor, at the picture's scale on the screen (scale: window pixels a picture pixel),
+        // so it moves with the mouse whatever the frame rate; off (scripted runs) drawn into the picture
+        void SetHardwareCursor(bool on, float scale) { hardwareCursor = on; cursorScale = scale; }
         // [WoW Engine] "Windowed" and "Stretch", which the Modern Options menu can change while playing
         bool WindowedSetting() const { return ini.GetBool("WoW Engine", "Windowed", false); }
         bool StretchSetting() const { return ini.GetBool("WoW Engine", "Stretch", false); }
@@ -495,8 +495,6 @@ namespace wow
         void StationOptions(WarMap& map) const;                 // (round 608) the stations' defaults and bonuses
         std::vector<int> buildableScenery;                      // (round 583) WarMap::MapOwnSceneryTypes, kept
         std::unique_ptr<Screen> PodsMenu(int previous);         // (round 577) Pods and research
-        std::unique_ptr<Screen> OriginalOptionsMenu(int previous);  // (round 629) the original's registry values
-        void ApplyOriginalOptions();
         warmap::CarryRules Carriers() const;   // (round 564) the carriers' rules from the settings
         // (update 342) the computer player: the original's, the bottom of the scale, as a toggle, and WoWEngine's own
         // depths after it on a slider ([Modern] "Computer player depth", 0 the original's)
@@ -879,21 +877,6 @@ namespace wow
         int battleZoom = 0;
         void PanelSize(int w, int h, int& panelW, int& panelH) const;
         int BoundKey(int key, int group) const;     // MODERN: [Keys], the maps' keys as the player set them
-        // (round 632) only the group's actions whose game key is one of `only`
-        int BoundKey(int key, int group, std::initializer_list<int> only) const;
-        // (round 632) walk about's held keys: is a key down that acts as `gameKey` (Walk about's [Keys])
-        bool WalkKeyHeld(int gameKey) const;
-    public:
-        // (round 633, the owner: "everything should always be rebindable because of accessibility generally") every
-        // key the game reads, moved to any key, mouse or pad button, before anything else sees it (main.cpp); not while
-        // a Keys row waits for its key, so the key pressed is the one kept
-        int RemapKey(int key) const { return CapturingKey() ? key : BoundKey(key, KeysEvery); }
-        bool CapturingKey() const;
-        void NoteHeld(int key, bool down);          // the keys and buttons held, as pressed (main.cpp)
-        void ClearHeld() { held.clear(); }
-        bool KeyHeld(int gameKey) const;            // a key held that acts as gameKey
-    private:
-        std::vector<int> held;
         // (update 350, PLAN I9) the Keys screen (Keys.cpp): each map's actions, their keys shown and changed
         int KeysGroupOfPage() const;
         std::unique_ptr<Screen> KeysMenu(int page, int previous);
@@ -901,20 +884,9 @@ namespace wow
         bool KeysCommand(const Command& command);
         bool KeysKey(int key);              // a key pressed while a row waits for one
         int keyCapture = -1;                // the row waiting for a key (-1 none)
-        // (round 629) [Modern] "Smooth key scrolling": the scroll keys held (bits up, down, left, right) and the
-        // view's glide (pixels an update), with what's left of a pixel carried
-        int heldScroll = 0;
-        float glideX = 0, glideY = 0, glideRestX = 0, glideRestY = 0;
-        const Screen* glideScreen = nullptr;
-        bool SmoothScrollKey(int key, bool down);
-        void GlideUpdate();
         int keysPage = 0, keysBack = 0x8E;
         void BattleView(const BattleMap& battle, int zoom, int w, int h, int& landW, int& landH, int& panelW, int& panelH) const;
         void ZoomBattle(int steps);
-        // (round 631, the owner: "5 worthwhile adding a zoom there as well") the war map's zoom, as the battle's
-        void WarView(const WarMap& map, int zoom, int w, int h, int& landW, int& landH) const;
-        void ZoomWar(int steps);
-        int warZoom = 0;
         int LastSlot() const;
         int HighestSave() const;
         std::vector<int> SavedSlots(bool civilWar = false) const;
@@ -951,6 +923,13 @@ namespace wow
         int delayTicks = 0;
         // the cursor's sprite and its frame, 8.8 (0x40CD30 / 0x40CDC0): half a frame a tick, round again at the end
         mutable int cursorGtype = 0, cursorFrame = 0;
+        bool hardwareCursor = false;
+        float cursorScale = 1.0f;
+        mutable std::map<std::tuple<int, int, int>, SDL_Cursor*> cursors;     // (gtype, frame, scale x 100)
+        mutable SDL_Cursor* cursorSet = nullptr;        // the one given to the system (nullptr: its own arrow)
+        mutable bool cursorHidden = false;
+        SDL_Cursor* HardwareCursor(int gtype, int frame, int dx, int dy) const;
+        void ShowHardwareCursor(SDL_Cursor* c) const;   // nullptr: none (hidden)
         std::FILE* checksumLog = nullptr;
         int frames = 0;          // dword_4D2558: the game's frame counter (0x403749), carried from screen to screen
         int fadeIn = 0;

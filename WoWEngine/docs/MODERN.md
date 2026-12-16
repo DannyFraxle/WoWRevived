@@ -219,11 +219,8 @@ still ends the campaign when the war map settles it.
 **Auto Resolve Battle** (update 270, the owner's idea): the battle map's Battle Options end with it, as their bottom
 button (Modern Gameplay a row like the others again). It leaves the battle as Return to Warmap does, with the losses
 so far, and then, with both sides still in the sector, settles the rest as the engine settles a battle that isn't
-fought on the battle map: (round 634) the stronger side by the original's own measure (0x441E70, the war map AI's:
-each object's battle units left times its type's AI.ojd weight, over each side's units and constructions there;
-`WarMap::ResolveWinner`) wins, the head count and then the holder on a tie, and the other side's objects there go
-(`WarMap::FightBattle`'s `resolve`). Until round 634 it was the head count alone (`CrewOf`), which let a lorry group
-beat two ironclads. The debriefing counts them as lost or killed.
+fought on the battle map: the side with more men left (`CrewOf`) wins, the holder on a tie, and the other side's
+objects there go (`WarMap::FightBattle`'s `resolve`). The debriefing counts them as lost or killed.
 
 **Skip briefings** (update 266, the owner's idea). The war map goes straight to the battle map (0x8019's Briefing
 skipped, 0x71 at once), and after the battle straight back (the Debriefing skipped, its 0x99 at once): the battle's
@@ -355,18 +352,6 @@ HUD scale. A menu's tool tips go with the menu, at the menu scale.
 
 What it doesn't do yet: the battle's drag box is drawn with the land, so it thickens and thins with the zoom.
 The wheel isn't written to a playback recording (the keys are).
-
-### War map zoom (round 631)
-
-The owner (round 628): "5 worthwhile adding a zoom there as well". The war map zooms as the battle does: + and -, the
-mouse wheel (`FrontEnd::OnWheel`, after the editor's wheel), Z to reset (R is the research screen there). Each step is
-1.25 times; the map's view (`WarMap::viewW` / `viewH`, in the map's pixels) is from half the picture to twice it and
-never more than the map's picture, so there's no black past its edge (`FrontEnd::WarView`). `WarMap::Draw` draws the
-map and the editor's carried counters at that size into `landPixels` and scales them to the picture (`ScaleInto`);
-the panels are laid on at the HUD scale as before. The mouse stays in the panels' space (`MapX` / `MapY` turn it into
-the map's view); the edge scroll's border and the tool tips' anchors are in the picture's pixels. While the war map
-editor has units picked, + and - are its groups' size. [Modern] "War map zoom" (on); [Keys] "War map zoom in" (=),
-"War map zoom out" (-), "War map zoom reset" (Z). The zoom is kept while the game runs, not in saves.
 
 ### Colours (update 332)
 
@@ -553,29 +538,6 @@ battle map's); the war map editor's on its screen. A binding can be a keyboard k
 or side buttons (`Mouse Middle`, `Mouse 4`, `Mouse 5`) or a game pad's button (`Pad A`, `Pad D-pad Up`...): they reach
 the game as keys of their own (`core/InputNames.h`; main.cpp opens game pads as they're plugged in) and records keep
 them as they keep keys.
-
-(Round 629, the owner: "in the long run every key should be rebindable") The war map's clock speeds are actions too,
-`War map speed 1` to `War map speed 10` (the game's `1`-`9` and `0`, 0x41F640), one row each ("Clock speed n",
-`KeyAction::arg` filling the row's number). [Modern] `Smooth key scrolling` takes the four scroll actions after
-binding: a keyboard key held glides the view (`FrontEnd::SmoothScrollKey`, `GlideUpdate`, `Screen::ScrollBy`); a
-mouse or pad button bound to one keeps the jump. [Modern] `Lock mouse` (0 off, 1 the maps, 2 always) keeps the pointer
-in the window (`SDL_SetWindowMouseGrab`).
-
-(Round 632) Two more groups: `KeysWalk` ("Walk ..." rows, 27) and `KeysDrawing` ("Drawing ...", 17, the earth drawing,
-screen 0x907B, keys with Ctrl left alone). While walking about the battle map's bindings are skipped except `Battle
-walk about`, `Battle hide the HUD` and `Battle keep favourite` (`BoundKey(key, group, only)`), then the walk group's.
-Walk.cpp reads its held keys through `BattleMap::Setup::walkKeyHeld` (`FrontEnd::WalkKeyHeld`: the game's key if it
-isn't freed, or any key bound to the action, mouse buttons included). The battle map's F8, F9 and X and the editor's
-Delete and Insert are rows of their groups.
-
-(Round 633, the owner: "everything should always be rebindable because of accessibility generally") `KeysEvery`: 86 rows `Key <SDL name>` (the signs, which an ini's names can't hold, in words: `Key Equals`, `Key Semicolon`, `Key Full Stop`...) (and `Key Left click`, `Key Right click`,
-`input::ClickLeft` / `ClickRight`). main.cpp passes every keyboard, mouse middle / side and pad press through
-`FrontEnd::RemapKey` (BoundKey over the group; not while a Keys row waits, `CapturingKey`) before the window's own keys
-(Alt+Enter, Pause, playback's Escape) and before recording; a moved Ctrl / Shift / Alt is set or cleared in SDL's mod
-state as it goes down and up, so the game's `SDL_GetModState` reads follow it; a key moved to a click sends 0x201 /
-0x204 at the pointer. `FrontEnd::NoteHeld` keeps the keys and buttons held (cleared when the window loses focus) and
-`KeyHeld(gameKey)` answers through Every key, under `WalkKeyHeld`. Screenshot and agent keys go through RemapKey too;
-`hold:<name>` / `let:<name>` press and let go a key as held.
 
 | Battle map editor action | Game's key | War map editor action | Game's key |
 |---|---|---|---|

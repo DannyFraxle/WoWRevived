@@ -34,6 +34,7 @@
 #include "frontend/MapPreview.h"
 #include "core/InputNames.h"
 #include "core/Seasons.h"
+#include "platform/Gpu3D.h"
 
 #include <algorithm>
 #include <cmath>
@@ -86,7 +87,6 @@ namespace wow
         constexpr int CmdBuildableScenery = 0x90C6;                    // (round 583) its Buildable scenery pages (param: the page)
         constexpr int CmdCarrying = 0x90BD;                            // (round 564, V034-PLAN.md 5.10) the Carrying menu
         constexpr int CmdPodsMenu = 0x90C1, CmdPodResearchHours = 0x90C2, CmdCarryResearchHours = 0x90C3; // (round 577)
-        constexpr int CmdOriginalOptions = 0x90C9, CmdOriginalReset = 0x90CA;   // (round 629) Original Options and its reset
         constexpr int CmdPodRequests = 0x9083;                         // (round 476) a pod asked for in play
         constexpr int CmdCustomCampaigns = 0x9005;  // the engine's own (update 246): the Custom Campaigns menu
         constexpr int CmdCustomStart = 0x9006;      // the same: start the custom campaign param (its place in the list)
@@ -850,23 +850,54 @@ namespace wow
         std::string scrollText = res.String(0x451);
         m->AddSlider(scroll, 10, [scrollText](int v) { return Format(scrollText, "%s: %d", v); },
             [this](Button& b) { ini.SetInt("Screen", "Scroll Speed", b.value * 10 + 10); });
-        // (round 629, a player's notes; the owner: "3 are worthwhile additional options") [Modern] "Lock mouse" and
-        // "Smooth key scrolling", beside the scrolling they help
+        // (V034-PLAN.md 4.3, the owner: "add a '3D Battleview' tickbox in the options") [Modern] "3D Battleview"
+        m->AddCheck(enginetext::Bv3DRow, ini.GetBool("Modern", "3D Battleview", false),
+            [this](Button& b) { ini.SetBool("Modern", "3D Battleview", b.value != 0); }, enginetext::Bv3DTip);
+        m->WidenLast();
+        // (the owner: "add option for Anisotropic filtering after the 3d battle option") [Modern] "3D anisotropic
+        // filtering": off, 2, 4, 8 or 16 samples (the slider's 0-4), taken at once
         {
-            const std::string lock = res.String(enginetext::LmRow);
-            const std::string locks[3] = { res.String(enginetext::DsOff), res.String(enginetext::LmMaps), res.String(enginetext::LmAlways) };
-            m->AddSlider(std::clamp(ini.GetInt("Modern", "Lock mouse", 0), 0, 2), 2,
-                [lock, locks](int v) { return enginetext::FillText(lock, locks[std::clamp(v, 0, 2)]); },
-                [this](Button& b) { ini.SetInt("Modern", "Lock mouse", b.value); });
+            const std::string aniso = res.String(enginetext::AfRow);
+            int level = 0;
+            for (int v = ini.GetInt("Modern", "3D anisotropic filtering", 0); v >= 2 && level < 4; v >>= 1) level++;
+            m->AddSlider(level, 4,
+                [this, aniso](int v) { return enginetext::FillText(aniso, v == 0 ? res.String(enginetext::DsOff) : std::to_string(1 << v) + "x"); },
+                [this](Button& b) {
+                    const int samples = b.value == 0 ? 0 : 1 << b.value;
+                    ini.SetInt("Modern", "3D anisotropic filtering", samples);
+                    gpu3d::anisotropy = std::max(1, samples);
+                });
             m->WidenLast();
-            m->SetLastTip(res.String(enginetext::LmTip));
-            const std::string smooth = res.String(enginetext::SkRow);
-            m->AddSlider(ini.GetBool("Modern", "Smooth key scrolling", false) ? 1 : 0, 1,
-                [this, smooth](int v) { return enginetext::FillText(smooth, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
-                [this](Button& b) { ini.SetBool("Modern", "Smooth key scrolling", b.value != 0); });
-            m->WidenLast();
-            m->SetLastTip(res.String(enginetext::SkTip));
+            m->SetLastTip(res.String(enginetext::AfTip));
         }
+        // (the owner: "can the 3d map view match the camera perspective as the 2d view") [Modern] "3D lens": the 3D view
+        // from above's lens, the battle's own flat look first, then wider; taken at once, by a battle open behind the menu too
+        {
+            static const int Lenses[5] = { 8, 20, 35, 50, 70 };
+            const int now = ini.GetInt("Modern", "3D lens", 8);
+            int at = 0;
+            for (int k = 0; k < 5; k++) if (std::abs(Lenses[k] - now) < std::abs(Lenses[at] - now)) at = k;
+            const std::string lens = res.String(enginetext::LnRow);
+            m->AddSlider(at, 4,
+                [this, lens](int v) { return enginetext::FillText(lens, v == 0 ? res.String(enginetext::LnMatch) : std::to_string(Lenses[v]) + "°"); },
+                [this](Button& b) {
+                    const int deg = Lenses[std::clamp(b.value, 0, 4)];
+                    ini.SetInt("Modern", "3D lens", deg);
+                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetLens3D(deg);
+                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetLens3D(deg);
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::LnTip));
+        }
+        // (the owner: "can the middle mouse rotation be optional with a menu item toggle after the 3d settings")
+        // [Modern] "3D middle mouse rotation": taken at once, by a battle open behind the menu too
+        m->AddCheck(enginetext::MmRow, ini.GetBool("Modern", "3D middle mouse rotation", true),
+            [this](Button& b) {
+                ini.SetBool("Modern", "3D middle mouse rotation", b.value != 0);
+                if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetMiddleTurn3D(b.value != 0);
+                if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetMiddleTurn3D(b.value != 0);
+            }, enginetext::MmTip);
+        m->WidenLast();
         // (round 555, the owner: every option "easily accessible and customisable through the menus") round 551's
         // three for watching battles: [Modern] "Watch in 3D", "Replay clock" and "Hide the HUD"
         {
@@ -1255,11 +1286,6 @@ namespace wow
         m->SetLastTip(res.String(enginetext::PqTip));
         // (update 342, the owner: "a reset to default settings button") every row here and the computer player
         // back to their defaults (the settings table's); the first of a series of presets (PLAN I51)
-        // (round 629, the owner: "perhaps we add and expose an Original Options under Modern Gameplay that reveals some
-        // of the useful original registry settings that are now .ini settings")
-        m->AddButtonText(CmdOriginalOptions, res.String(enginetext::OoMenu));
-        m->SetLastPlate(0x38, 0x39);
-        m->SetLastTip(res.String(enginetext::OoTip));
         m->AddButtonText(CmdModernDefaults, res.String(enginetext::DefaultSettings));
         m->SetLastPlate(0x38, 0x39);
         m->AddBottomButton(previous, previous == CmdMainMenu ? 0x530 : 0x40F);
@@ -1323,74 +1349,6 @@ namespace wow
             [this](Button& b) { ini.SetBool("Modern", "Research done lines", b.value != 0); });
         m->WidenLast();
         m->SetLastTip(res.String(enginetext::RdTip));
-        m->AddBottomButton(previous, 0x40F);
-        m->FocusLast();
-        return m;
-    }
-
-    // (round 629, the owner: "perhaps we add and expose an Original Options under Modern Gameplay that reveals some of
-    // the useful original registry settings that are now .ini settings", after a player's note on building nearer the
-    // edges) Original Options: some of the original's registry values, kept in [Tweak] and [Screen], each a slider
-    // over a range round its value; the [Tweak] ones are the game's rules, so not in a network game (the host's
-    // rules carry them). The original's values are the defaults (core/SettingsTable.h).
-    namespace
-    {
-        struct OriginalRow { const char* section; const char* name; double from, step; int steps; double fallback; int text, tip; bool rules; };
-        const OriginalRow OriginalRows[] = {
-            { "Tweak", "No-build border width (vertices)", 0, 1, 32, 16, enginetext::OoBorder, enginetext::OoBorderTip, true },
-            { "Tweak", "Max Slope For Building On", 1, 1, 15, 6, enginetext::OoSlope, enginetext::OoSlopeTip, true },
-            { "Tweak", "Max units in sector", 5, 1, 45, 15, enginetext::OoUnits, enginetext::OoUnitsTip, true },
-            { "Tweak", "Max boats in sector", 1, 1, 19, 5, enginetext::OoBoats, enginetext::OoBoatsTip, true },
-            { "Tweak", "VisRadMul", 0.5, 0.25, 10, 1.5, enginetext::OoVision, enginetext::OoVisionTip, true },
-            { "Tweak", "Quick Cancel Timeout", 1, 1, 29, 5, enginetext::OoQuick, enginetext::OoQuickTip, false },
-            { "Screen", "Scroll Border", 0, 2, 32, 4, enginetext::OoEdge, enginetext::OoEdgeTip, false },
-        };
-        bool Whole(const OriginalRow& r) { return r.step == std::floor(r.step) && r.from == std::floor(r.from); }
-        std::string OriginalValue(const OriginalRow& r, double v)
-        {
-            if (Whole(r)) return std::to_string(int(std::lround(v)));
-            char text[16];
-            std::snprintf(text, sizeof text, "%g", v);
-            return text;
-        }
-    }
-
-    // the settings taken by a war map already up as they change (the battle's are taken as each battle starts)
-    void FrontEnd::ApplyOriginalOptions()
-    {
-        Screen::scrollBorder = std::max(0, ini.GetInt("Screen", "Scroll Border", 4));
-        if (WarMap* map = ActiveWarMap())
-        {
-            map->SetSectorLimits(ini.GetInt("Tweak", "Max units in sector", 15), ini.GetInt("Tweak", "Max boats in sector", 5));
-            map->SetQuickCancelTimeout(ini.GetInt("Tweak", "Quick Cancel Timeout", 5));
-        }
-    }
-
-    std::unique_ptr<Screen> FrontEnd::OriginalOptionsMenu(int previous)
-    {
-        auto m = MenuOver(CmdOriginalOptions, previous, 1);
-        m->AddHeadingText(res.String(enginetext::OoMenu));
-        const bool network = networkGame || netMatch;
-        for (const OriginalRow& r : OriginalRows)
-        {
-            if (r.rules && network) continue;
-            const double now = Whole(r) ? double(ini.GetInt(r.section, r.name, int(r.fallback))) : double(ini.GetFloat(r.section, r.name, float(r.fallback)));
-            const int at = std::clamp(int(std::lround((now - r.from) / r.step)), 0, r.steps);
-            const std::string text = res.String(r.text);
-            m->AddSlider(at, r.steps,
-                [r, text](int v) { return enginetext::FillText(text, OriginalValue(r, r.from + r.step * v)); },
-                [this, r](Button& b) {
-                    const double v = r.from + r.step * b.value;
-                    if (Whole(r)) ini.SetInt(r.section, r.name, int(std::lround(v)));
-                    else ini.SetFloat(r.section, r.name, float(v));
-                    ApplyOriginalOptions();
-                });
-            m->WidenLast();
-            m->SetLastTip(res.String(r.tip));
-        }
-        m->AddButtonText(CmdOriginalReset, res.String(enginetext::OoReset));
-        m->SetLastPlate(0x38, 0x39);
-        m->SetLastTip(res.String(enginetext::OoResetTip));
         m->AddBottomButton(previous, 0x40F);
         m->FocusLast();
         return m;
@@ -2215,7 +2173,6 @@ namespace wow
         map->SetEconomy(ini.GetFloat("Tweak", "Distance Crippler VX", 0.5f), ini.GetFloat("Tweak", "Distance Crippler VY", 0.5f),
                         ini.GetFloat("Tweak", "Resource Buffer", 30.0f));
         map->SetQuickCancelTimeout(ini.GetInt("Tweak", "Quick Cancel Timeout", 5));
-        map->SetGameFrequency(ini.GetInt("Main", "Game Frequency", 30));    // (round 631: the clock, 0x41F640)
         // (round 533, 3.2c) the Martians' map of a made earth painted in relief with weather: the cloud drifts if asked
         if (!res.Human() && !activeEarthLine.empty() && LayeredLook() == 2 && ini.GetBool("Modern", "Martian map weather moving", false))
         {
@@ -2613,21 +2570,6 @@ namespace wow
         }
         break;
         case CmdPodsMenu: { const int back = CmdModernGameplay; ShowMenu(PodsMenu(back), back); } break;
-        case CmdOriginalOptions: { const int back = CmdModernGameplay; ShowMenu(OriginalOptionsMenu(back), back); } break;
-        case CmdOriginalReset:
-        {
-            const bool network = networkGame || netMatch;
-            for (const OriginalRow& r : OriginalRows)
-            {
-                if (r.rules && network) continue;
-                if (Whole(r)) ini.SetInt(r.section, r.name, int(r.fallback));
-                else ini.SetFloat(r.section, r.name, float(r.fallback));
-            }
-            ApplyOriginalOptions();
-            const int back = CmdModernGameplay;
-            ShowMenu(OriginalOptionsMenu(back), back);
-        }
-        break;
         case CmdModernDefaults:
         {
             for (const ModernOption& o : GameplayRows) ini.SetBool("Modern", o.name, o.on);
@@ -3126,7 +3068,6 @@ namespace wow
                         {
                             map->SetUnitHealth(h.ref, h.slot, h.health);
                             if (h.vehicle) map->SetUnitPlace(h.ref, h.slot, h.x, h.y);   // (update 302)
-                            if (h.vehicle && h.goal) map->SetUnitGoal(h.ref, h.slot, h.gx, h.gy);   // (round 628)
                         }
                         // then the vehicles destroyed go from their objects (after the healths: the slots are the
                         // objects' as the battle found them)
@@ -3518,7 +3459,6 @@ namespace wow
                 if (screen) screen->OnMouseMove(x, y);
             }
         }
-        GlideUpdate();      // (round 629: smooth key scrolling)
         if (!macroSteps.empty()) RunMacro();    // (round 585: a macro's keys after its waits)
         if (reskinStep >= 0 && ++reskinWait >= 2) { reskinWait = 0; ReskinStepUpdate(); }   // (round 600: a step once its page is up)
         Menu::layout = DrawSettings().menuLayout;      // (round 504, [Modern] "Menu layout": taken as each menu opens)
@@ -3611,7 +3551,6 @@ namespace wow
             if (auto comma = size.find(','); comma != std::string::npos) h = std::atoi(size.c_str() + comma + 1);
             if (w != sizedW || h != sizedH) { sizedW = w; sizedH = h; res.SetViewSize(w, h); ApplyVolumes(); }
             Screen::scrollBorder = std::max(0, ini.GetInt("Screen", "Scroll Border", 4));    // (update 304)
-            Screen::scrollSpeed = std::max(1, ini.GetInt("Screen", "Scroll Speed", 40));     // (round 628: the battle map's too)
         }
         // the battle map's view is the view size too
         if (replayProgress.started && !replayProgress.over)
@@ -3646,10 +3585,7 @@ namespace wow
         {
             int w = 640, h = 480;
             for (const Mode& mode : Modes) if (mode.w == sizedW && mode.h == sizedH) { w = mode.w; h = mode.h; }
-            // (round 631) zoomed, the map's view at its own size, scaled to the picture
-            int lw = w, lh = h;
-            WarView(*map, warZoom, w, h, lw, lh);
-            if (map->PictureW() != w || map->PictureH() != h || map->LandW() != lw || map->LandH() != lh) map->SetView(w, h, lw, lh);
+            if (map->PictureW() != w || map->PictureH() != h) map->SetViewSize(w, h);
             // (MODERN: the HUD scale)
             int pw = w, ph = h;
             PanelSize(w, h, pw, ph);
@@ -4041,7 +3977,6 @@ namespace wow
             if (!s.railExits.empty()) SDL_Log("Multiverse: sector %d's railways toward %zu neighbours", b.sector, s.railExits.size());
         }
         s.stripCurvesChanged = [this](bool on) { ini.SetBool("Editor", "Road brush curves", on); };
-        s.walkKeyHeld = [this](int gameKey) { return WalkKeyHeld(gameKey); };     // (round 632)
         // (round 561) a battle skirmish's roads and railways: from its seed line, and back into it as they're drawn
         if (skirmishActive && skirmishActive->kind == skirmish::Kind::Battle)
             s.roadsEdited = [this](const std::string& roads) {
@@ -4077,6 +4012,18 @@ namespace wow
             s.sceneryPlaced = [this, scenery](const std::vector<PlacedObject>& placed) {
                 const std::string text = PlacedSceneryText(placed);
                 WriteSaveFile(scenery, std::vector<uint8_t>(text.begin(), text.end()));
+            };
+            // (MODERN, the map edit panel) the map's own scenery as the panel changed it, <save>.mapeditNN
+            std::snprintf(tail, sizeof tail, ".mapedit%02d", b.sector);
+            const std::filesystem::path mapEdit = SlotFile(playingSlot).string() + tail;
+            if (std::filesystem::exists(mapEdit, ec))
+            {
+                const std::vector<uint8_t> text = ReadFileBytes(mapEdit);
+                s.mapEdits = ParseMapEdits(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()));
+            }
+            s.mapEdited = [this, mapEdit](const std::vector<MapEditRecord>& records) {
+                const std::string text = MapEditText(records);
+                WriteSaveFile(mapEdit, std::vector<uint8_t>(text.begin(), text.end()));
             };
         }
         if (WarMap* wm = ActiveWarMap())
@@ -4219,8 +4166,13 @@ namespace wow
         // (update 341) the computer player's depth: 0 the original's; the arena's own for each side
         s.aiDepth[1] = netMatch ? 0 : std::clamp(ini.GetInt("Modern", "Computer player depth", 0), 0, 10);
         if (bothAi) { s.aiDepth[0] = arena ? arenaDepth[0] : 0; s.aiDepth[1] = arena ? arenaDepth[1] : 0; }
-        s.walkAbout = ini.GetBool("Modern", "Walk about", false);     // (update 326, docs/WALKABOUT.md)
+        s.battle3D = ini.GetBool("Modern", "3D Battleview", false);   // (V034-PLAN.md 4.3: the owner's tickbox)
+        s.middleTurn3D = ini.GetBool("Modern", "3D middle mouse rotation", true);     // (the owner: the middle button's turn optional)
+        s.lens3D = std::clamp(ini.GetInt("Modern", "3D lens", 8), 2, 90);     // (the owner: the 3D view from above as flat as the 2D)
+        gpu3d::anisotropy = std::clamp(ini.GetInt("Modern", "3D anisotropic filtering", 0), 1, 16);
+        s.walkAbout = ini.GetBool("Modern", "Walk about", false) || s.battle3D;     // (update 326, docs/WALKABOUT.md)
         s.walkDrawing = std::clamp(ini.GetInt("Modern", "Walk about drawing", 3), 0, 3);     // (rounds 545-547)
+        s.walkGpu = ini.GetBool("Modern", "Walk about GPU", false) || s.battle3D;     // (V034-PLAN.md 4.3, the GPU's drawing)
         // (round 551, V034-PLAN.md 4.4) [Modern] "Watch in 3D": 0 never (the default), 1 the demo battles, 2 the
         // replays, 3 both, opened in the 3D view from above with the camera following the fighting
         {
@@ -4658,9 +4610,8 @@ namespace wow
     // a day's touch for every day of the year (TASKLIST).
     std::string FrontEnd::SeasonToday() const
     {
-        // (round 627, the owner: "just strip that ini option altogether, heck its one day a year, it doesnt need to be an
-        // ini option") always on: round 424's [Modern] "Seasonal touches" (off by default) is gone, taken out of the ini
-        // by settingstable::Retired
+        // (off by default, as the Modern options are: round 424, the owner)
+        if (!ini.GetBool("Modern", "Seasonal touches", false)) return {};
         int month = 0, day = 0;
         if (const char* forced = std::getenv("WOWENGINE_DATE"); forced && std::sscanf(forced, "%d-%d", &month, &day) == 2) {}
         else
@@ -4769,7 +4720,7 @@ namespace wow
         pictureH = canvas.Height();
         if (!screen) return;
         // the war map's menus are drawn over the map
-        if (battleMap && !screen->Background()) battleMap->Draw(canvas);
+        if (battleMap && !screen->Background()) { if (battleMap->Id() == BattleMap::Id) static_cast<BattleMap*>(battleMap.get())->MenuOverNext(); battleMap->Draw(canvas); }
         else if (warMap && !screen->Background()) warMap->Draw(canvas);
         // the background from the picture's top left, at its own size (the one made for the view size, if any);
         // everything else from the screen's 0, 0, which is the middle 640 x 480 of a larger picture
@@ -5161,77 +5112,17 @@ namespace wow
         if (next == 0 || lw != w) battleZoom = next;
     }
 
-    // (round 631, the owner: "5 worthwhile adding a zoom there as well") the war map's view at the zoom: each step
-    // 1.25 times, the view never less than half the picture nor more than twice it, nor more than the map's picture
-    // (a Multiverse earth's own), so there's never black around it. [Modern] "War map zoom".
-    void FrontEnd::WarView(const WarMap& map, int zoom, int w, int h, int& landW, int& landH) const
-    {
-        landW = w;
-        landH = h;
-        if (!zoom) return;
-        const double f = std::pow(1.25, -zoom);
-        const int lw = int(w * f + 0.5) & ~1, lh = int(h * f + 0.5) & ~1;
-        if (lw >= w / 2 && lh >= h / 2 && lw <= w * 2 && lh <= h * 2 && lw <= map.MapPictureW() && lh <= map.MapPictureH()) { landW = lw; landH = lh; }
-    }
-
-    void FrontEnd::ZoomWar(int steps)
-    {
-        const WarMap* map = screen ? dynamic_cast<const WarMap*>(screen.get()) : nullptr;
-        if (!map || !ini.GetBool("Modern", "War map zoom", true)) return;
-        if (!steps) { warZoom = 0; return; }
-        int w = 640, h = 480;
-        ViewSize(w, h);
-        const int next = warZoom + (steps > 0 ? 1 : -1);
-        int lw = 0, lh = 0;
-        WarView(*map, next, w, h, lw, lh);
-        if (next == 0 || lw != w) warZoom = next;
-    }
-
     // MODERN (docs/MODERN.md "Key bindings"): the keys of the two maps can be changed in WoWRevived.ini's [Keys], an
     // entry for each action with the key's name ("Up", "Backspace", "F1", "R", "="; SDL's names). The game's
     // key for an action is what the map itself answers to, so a binding is a translation: the key set for an
     // action arrives as the game's key for it, and the game's key, once its action has another, as nothing
     // (unless another action has been given it).
-    int FrontEnd::BoundKey(int key, int group) const { return BoundKey(key, group, {}); }
-
-    // (round 632) walk about's held keys follow [Keys] too: a key is down that the walk's bindings turn into gameKey
-    // (the game key itself unless it has been given away, and any key set for its action). (Round 633) Held is what
-    // "Every key" makes of the keys and buttons held, so a mouse's or a pad's button held counts as well
-    bool FrontEnd::WalkKeyHeld(int gameKey) const
-    {
-        if (KeyHeld(gameKey) && BoundKey(gameKey, KeysWalk) == gameKey) return true;
-        for (const KeyAction& a : KeyActions(KeysWalk))
-        {
-            if (a.key != gameKey) continue;
-            const std::string name = ini.GetString("Keys", a.name, "");
-            if (name.empty()) continue;
-            const int set = input::KeyFromName(name);
-            if (set && set != gameKey && KeyHeld(set)) return true;
-        }
-        return false;
-    }
-
-    // (round 633) the keys and buttons held, as they were pressed (main.cpp tells each press and letting go)
-    void FrontEnd::NoteHeld(int key, bool down)
-    {
-        const auto at = std::find(held.begin(), held.end(), key);
-        if (down && at == held.end()) held.push_back(key);
-        else if (!down && at != held.end()) held.erase(at);
-    }
-
-    bool FrontEnd::KeyHeld(int gameKey) const
-    {
-        for (int k : held) if (BoundKey(k, KeysEvery) == gameKey) return true;
-        return false;
-    }
-
-    int FrontEnd::BoundKey(int key, int group, std::initializer_list<int> only) const
+    int FrontEnd::BoundKey(int key, int group) const
     {
         const auto& table = KeyActions(group);      // (update 350: the table shared with the Keys screen, Keys.cpp)
         struct Action { const char* name; int key; };
         std::vector<Action> list;
-        for (const KeyAction& a : table)
-            if (only.size() == 0 || std::find(only.begin(), only.end(), a.key) != only.end()) list.push_back({ a.name, a.key });
+        for (const KeyAction& a : table) list.push_back({ a.name, a.key });
         const Action* actions = list.data();
         const size_t count = list.size();
         bool freed = false;         // the key is the game's for an action that has been given another
@@ -5287,10 +5178,10 @@ namespace wow
                 return;
             }
         }
+        if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->MapEditWheel(steps)) return;   // (MODERN: the map edit panel; in 3D, over the panel only)
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->Walking()) { b->WalkWheel(steps); return; }  // (round 544)
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->PlacingWheel(steps)) return;   // (round 607)
         ZoomBattle(steps);
-        ZoomWar(steps);     // (round 631)
     }
 
     void FrontEnd::ViewSizeFor(int desktopW, int desktopH, int& width, int& height)
@@ -5349,13 +5240,85 @@ namespace wow
             { 0x1, -8, -8 },   { 0x1, -8, -8 },   { 0x1, -8, -8 },   { 0x1, -8, -8 },   { 0x1, -8, -8 },   { 0x1, -8, -8 },
             { 0xB, 0, 0 },     { 0xC, -16, -16 }, { 0xD, 0, 0 },     { 0xE, 0, 0 },     { 0xF, 0, 0 },     { 0x10, 0, 0 },
         };
-        if (!GameCursor() || !mouseInside || !screen) return;
-        if (screen->Id() == MovieScreen::Id) return; // no cursor over a movie
+        if (hardwareCursor && !GameCursor())
+        {
+            // the system's own arrow
+            if (cursorSet || cursorHidden) { SDL_SetCursor(SDL_GetDefaultCursor()); SDL_ShowCursor(); cursorSet = nullptr; cursorHidden = false; }
+            return;
+        }
+        if (!GameCursor() || !screen) return;
+        if (screen->Id() == MovieScreen::Id) { if (hardwareCursor) ShowHardwareCursor(nullptr); return; }   // no cursor over a movie
+        if (!mouseInside && !hardwareCursor) return;
         int index = screen->CursorAt(mouseX, mouseY);
         if (index < 0 || index >= int(std::size(Cursors))) index = 0;
         const CursorDef& c = Cursors[index];
         if (c.gtype != cursorGtype) { cursorGtype = c.gtype; cursorFrame = 0; }     // a new cursor starts at its first frame (0x40CD30)
-        canvas.DrawSprite(c.gtype, cursorFrame >> 8, mouseX + c.dx, mouseY + c.dy);
+        if (hardwareCursor)
+            if (SDL_Cursor* hw = HardwareCursor(c.gtype, cursorFrame >> 8, c.dx, c.dy)) { ShowHardwareCursor(hw); return; }
+        if (mouseInside) canvas.DrawSprite(c.gtype, cursorFrame >> 8, mouseX + c.dx, mouseY + c.dy);
+    }
+
+    // The pointer's picture as the system's cursor: the sprite drawn as DrawCursor draws it, on black and on white
+    // (its pixels where the two agree), cut to its size, made the picture's scale on the screen (each pixel a
+    // block), its hot spot the mouse's point; kept for each sprite, frame and scale
+    SDL_Cursor* FrontEnd::HardwareCursor(int gtype, int frame, int dx, int dy) const
+    {
+        const int scale100 = std::clamp(int(std::lround(cursorScale * 100.0f)), 25, 800);
+        const auto key = std::make_tuple(gtype, frame, scale100);
+        if (auto it = cursors.find(key); it != cursors.end()) return it->second;
+        constexpr int Box = 192, At = 96;
+        std::vector<uint32_t> onBlack(size_t(Box) * Box), onWhite(onBlack.size());
+        {
+            Canvas b(onBlack.data(), Box, Box, res);
+            b.Clear(0xFF000000u);
+            b.DrawSprite(gtype, frame, At + dx, At + dy);
+            Canvas w(onWhite.data(), Box, Box, res);
+            w.Clear(0xFFFFFFFFu);
+            w.DrawSprite(gtype, frame, At + dx, At + dy);
+        }
+        int l = Box, t = Box, r = -1, btm = -1;
+        for (int y = 0; y < Box; y++)
+            for (int x = 0; x < Box; x++)
+            {
+                const size_t i = size_t(y) * Box + size_t(x);
+                if ((onBlack[i] & 0xFFFFFF) != (onWhite[i] & 0xFFFFFF)) continue;
+                l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); btm = std::max(btm, y);
+            }
+        SDL_Cursor* made = nullptr;
+        if (r >= l && btm >= t)
+        {
+            const float s = float(scale100) / 100.0f;
+            const int w = r - l + 1, h = btm - t + 1;
+            const int sw = std::max(1, int(std::lround(w * s))), sh = std::max(1, int(std::lround(h * s)));
+            if (SDL_Surface* surf = SDL_CreateSurface(sw, sh, SDL_PIXELFORMAT_ARGB8888))
+            {
+                for (int y = 0; y < sh; y++)
+                {
+                    auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(surf->pixels) + size_t(y) * size_t(surf->pitch));
+                    const int sy = t + std::min(h - 1, int(y / s));
+                    for (int x = 0; x < sw; x++)
+                    {
+                        const int sx = l + std::min(w - 1, int(x / s));
+                        const size_t i = size_t(sy) * Box + size_t(sx);
+                        row[x] = (onBlack[i] & 0xFFFFFF) == (onWhite[i] & 0xFFFFFF) ? (0xFF000000u | (onBlack[i] & 0xFFFFFF)) : 0u;
+                    }
+                }
+                const int hx = std::clamp(int(std::lround((At - l) * s)), 0, sw - 1), hy = std::clamp(int(std::lround((At - t) * s)), 0, sh - 1);
+                made = SDL_CreateColorCursor(surf, hx, hy);
+                if (made && cursors.empty()) SDL_Log("Pointer: the system's cursor from the game's (graphic %d, %d x %d, hot spot %d,%d, %.2f a pixel)", gtype, sw, sh, hx, hy, double(s));
+                SDL_DestroySurface(surf);
+            }
+        }
+        if (!made) SDL_Log("Pointer: no system cursor for graphic %d frame %d (%s); drawn in the picture", gtype, frame, SDL_GetError());
+        cursors.emplace(key, made);
+        return made;
+    }
+
+    void FrontEnd::ShowHardwareCursor(SDL_Cursor* c) const
+    {
+        if (!c) { if (!cursorHidden) { SDL_HideCursor(); cursorHidden = true; } return; }
+        if (c != cursorSet) { SDL_SetCursor(c); cursorSet = c; }
+        if (cursorHidden || !SDL_CursorVisible()) { SDL_ShowCursor(); cursorHidden = false; }
     }
 
     // The typed cheats (0x401000, every letter, not in a network game): with none under way (dword_4D1130 0) a
@@ -5445,69 +5408,6 @@ namespace wow
         }
         macroPlaying = false;
         if (macroAt >= macroSteps.size() && macroWait == 0) macroSteps.clear();
-    }
-
-    // (round 629, a player's notes: "camera keys with inertia, or locking the mouse"; the owner: "3 are worthwhile
-    // additional options") [Modern] "Lock mouse": 0 never, 1 while a map (the war map, a battle map) is up, 2 always
-    bool FrontEnd::MouseLockWanted() const
-    {
-        const int mode = std::clamp(ini.GetInt("Modern", "Lock mouse", 0), 0, 2);
-        if (mode == 2) return true;
-        return mode == 1 && screen && (screen->Id() == WarMap::Id || screen->Id() == BattleMap::Id);
-    }
-
-    // [Modern] "Smooth key scrolling": a scroll key (after [Keys]) held moves the view a little each update,
-    // speeding up to [Screen] "Scroll Speed" pixels an update (twice that with Ctrl) and slowing to a stop once
-    // let go; the game's own keys jump a sixteenth of the view a press (0x41A450, 0x4865E0). Not while walking about.
-    bool FrontEnd::SmoothScrollKey(int key, bool down)
-    {
-        const int bit = key == int(SDLK_UP) ? 1 : key == int(SDLK_DOWN) ? 2 : key == int(SDLK_LEFT) ? 4 : key == int(SDLK_RIGHT) ? 8 : 0;
-        if (!bit) return false;
-        if (!down)
-        {
-            const bool had = (heldScroll & bit) != 0;
-            heldScroll &= ~bit;
-            return had;
-        }
-        if (!screen || !ini.GetBool("Modern", "Smooth key scrolling", false)) return false;
-        if (screen->Id() != WarMap::Id && screen->Id() != BattleMap::Id) return false;
-        if (screen->Id() == BattleMap::Id && static_cast<const BattleMap*>(screen.get())->Walking()) return false;
-        if (glideScreen != screen.get()) { glideX = glideY = glideRestX = glideRestY = 0; glideScreen = screen.get(); }
-        heldScroll |= bit;
-        return true;
-    }
-
-    void FrontEnd::GlideUpdate()
-    {
-        if (!screen || screen.get() != glideScreen || !SDL_GetKeyboardFocus())
-        {
-            heldScroll = 0;
-            glideX = glideY = glideRestX = glideRestY = 0;
-            glideScreen = screen.get();
-            return;
-        }
-        if (!heldScroll && glideX == 0 && glideY == 0) return;
-        const float top = float(std::max(1, Screen::scrollSpeed)) * ((SDL_GetModState() & SDL_KMOD_CTRL) ? 2.0f : 1.0f);
-        const float wantX = ((heldScroll & 8) ? top : 0.0f) - ((heldScroll & 4) ? top : 0.0f);
-        const float wantY = ((heldScroll & 2) ? top : 0.0f) - ((heldScroll & 1) ? top : 0.0f);
-        // a quarter of the way to the wanted speed each update: up to speed in about a third of a second, and a
-        // glide to a stop as long once the key is up
-        glideX += (wantX - glideX) * 0.25f;
-        glideY += (wantY - glideY) * 0.25f;
-        if (!heldScroll && std::fabs(glideX) < 0.5f && std::fabs(glideY) < 0.5f) { glideX = glideY = glideRestX = glideRestY = 0; return; }
-        glideRestX += glideX;
-        glideRestY += glideY;
-        const int dx = int(glideRestX), dy = int(glideRestY);
-        glideRestX -= float(dx);
-        glideRestY -= float(dy);
-        if ((dx || dy) && !screen->ScrollBy(dx, dy)) { heldScroll = 0; glideX = glideY = glideRestX = glideRestY = 0; }
-    }
-
-    void FrontEnd::OnKeyUp(int key)
-    {
-        if (screen && heldScroll && (screen->Id() == BattleMap::Id || screen->Id() == WarMap::Id))
-            if (const int k = BoundKey(key, screen->Id() == BattleMap::Id ? KeysBattle : KeysWar)) SmoothScrollKey(k, false);
-        if (screen) screen->OnKeyUp(key);
     }
 
     void FrontEnd::OnKey(int key)
@@ -5605,29 +5505,14 @@ namespace wow
         // MODERN: the maps' keys as [Keys] has them (a key with nothing bound to it any more does nothing)
         if (screen->Id() == BattleMap::Id || screen->Id() == WarMap::Id)
         {
-            // (round 632) walking about: walk about's own keys, and of the battle map's only its walk about and HUD keys
-            const bool walking = screen->Id() == BattleMap::Id && static_cast<BattleMap*>(screen.get())->Walking();
-            if (walking)
-            {
-                const int b = BoundKey(key, KeysBattle, { int(SDLK_F8), int(SDLK_F9), int(SDLK_F12) });
-                key = b != key ? b : BoundKey(key, KeysWalk);
-                if (!key) return;
-                if (key == int(SDLK_F12)) { KeepFavourite(); return; }
-                if (auto command = screen->OnKey(key)) Dispatch(*command, true);
-                return;
-            }
             // (round 385) the battle map editor's keys first, while the editor's on: its own bindings, then the map's
             if (screen->Id() == BattleMap::Id && static_cast<BattleMap*>(screen.get())->EditorOn())
             {
                 key = BoundKey(key, KeysBattleEditor);
                 if (!key) return;
             }
-            const int pressed = key;
             key = BoundKey(key, screen->Id() == BattleMap::Id ? KeysBattle : KeysWar);
             if (!key) return;
-            // (round 629) with smooth key scrolling a keyboard key's scroll is held, not a jump (a mouse or pad
-            // button bound to it keeps the jump: its letting go isn't a key's)
-            if (!input::IsMouse(pressed) && !input::IsPad(pressed) && SmoothScrollKey(key, true)) return;
         }
         // (round 578, V034-PLAN.md 5.14) any battle kept as a favourite ([Keys] "Battle keep favourite", F12)
         if (screen->Id() == BattleMap::Id && key == int(SDLK_F12)) { KeepFavourite(); return; }
@@ -5637,26 +5522,12 @@ namespace wow
             key = BoundKey(key, KeysWarEditor);
             if (!key) return;
         }
-        // (round 632) the earth drawing's keys (Ctrl+Z / Ctrl+Y, Escape and the Menu key stay as they are)
-        if (screen->Id() == 0x907B && !(SDL_GetModState() & SDL_KMOD_CTRL))
-        {
-            key = BoundKey(key, KeysDrawing);
-            if (!key) return;
-        }
         // MODERN: the battle's zoom
         if (screen->Id() == BattleMap::Id)
         {
             if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) ZoomBattle(1);
             else if (key == SDLK_MINUS || key == SDLK_KP_MINUS) ZoomBattle(-1);
             else if (key == SDLK_R && !(SDL_GetModState() & SDL_KMOD_CTRL)) ZoomBattle(0);     // (round 393: Ctrl+R the editor's)
-        }
-        // (round 631) the war map's, but + and - while the editor's picked units take them (their groups' size)
-        if (screen->Id() == WarMap::Id && !static_cast<WarMap*>(screen.get())->GroupKeysTaken())
-        {
-            const bool ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
-            if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) { ZoomWar(1); return; }
-            if (key == SDLK_MINUS || key == SDLK_KP_MINUS) { ZoomWar(-1); return; }
-            if (key == SDLK_Z && !ctrl) { ZoomWar(0); return; }    // (Ctrl+Z the undo's)
         }
         if (auto command = screen->OnKey(key)) Dispatch(*command, true);
     }

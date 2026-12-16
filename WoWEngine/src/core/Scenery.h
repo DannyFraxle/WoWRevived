@@ -11,6 +11,8 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <span>
@@ -46,6 +48,14 @@ namespace wow
         // 0xCF-0xE5, before WScenery's constructor (0x489380) rolls it burnt and changes the type: a tree made
         // burnt is still a tree (no footprint, in nothing's way)
         bool tree = false;
+        // MODERN (the map edit panel, docs/BATTLEMAP.md "The map edit panel"): turned this many degrees from the way
+        // the game drew it (0: as drawn; a station keeps its own heading in extra[0]), and the scenery type Walk about
+        // and the 3D view draw in its place (0: its own)
+        int heading = 0;
+        int look = 0;
+        // (the map edit panel) tipped this many degrees forward (pitch, about its x axis) and sideways (bank, the roll,
+        // about its y axis) before it's turned; its z above is how far it's raised from the ground (below, sunk)
+        int pitch = 0, bank = 0;
     };
 
     // What the battle map makes of the list (0x47D240 then ActivateAll 0x47D030), with the game's rand():
@@ -150,6 +160,14 @@ namespace wow
         return out;
     }
 
+    // (the map edit panel) "name=<number>" in a line, 0 when it isn't there
+    inline int NamedNumber(const std::string& line, const char* name)
+    {
+        const size_t at = line.find(name);
+        if (at == std::string::npos) return 0;
+        return std::atoi(line.c_str() + at + std::strlen(name));
+    }
+
     // (round 487, V034-PLAN.md 1.9) the scenery the battle map editor placed in a sector, kept beside the save as
     // <save>.sceneryNN: a line "<type> <x> <y>" each, world units; ; starts a note
     inline std::string PlacedSceneryText(const std::vector<PlacedObject>& placed)
@@ -161,6 +179,12 @@ namespace wow
             // (round 561) a bridge's two ends after it
             if (o.type >= 445 && o.type <= 447) for (int e : o.extra) text += " " + std::to_string(e);
             if (o.type == 59) text += " " + std::to_string(o.extra[0]);         // (round 606) a station's heading
+            // (the map edit panel) named, after the numbers, so an engine before it reads the line as it did
+            if (o.heading) text += " turn=" + std::to_string(o.heading);
+            if (o.look) text += " look=" + std::to_string(o.look);
+            if (int(o.z)) text += " z=" + std::to_string(int(o.z));
+            if (o.pitch) text += " pitch=" + std::to_string(o.pitch);
+            if (o.bank) text += " bank=" + std::to_string(o.bank);
             text += "\r\n";
         }
         return text;
@@ -186,8 +210,62 @@ namespace wow
             o.x = float(x);
             o.y = float(y);
             o.roll = 0;
+            o.heading = NamedNumber(line, "turn=");
+            o.look = NamedNumber(line, "look=");
+            o.z = float(NamedNumber(line, "z="));
+            o.pitch = NamedNumber(line, "pitch=");
+            o.bank = NamedNumber(line, "bank=");
             placed.push_back(o);
         }
         return placed;
+    }
+    // MODERN (the map edit panel, docs/BATTLEMAP.md "The map edit panel"): a change to one of the map's own scenery
+    // objects (the .nsb's, and a tree circle's trees), kept beside the save as <save>.mapeditNN. The object is known
+    // by its type and the place the loading put it (Prop::keyX / keyY, as "Scenery stays destroyed" knows it); it's
+    // taken away, or stands at (x, y) as `type`, turned `heading` degrees, drawn as `look` in 3D (0: its own)
+    struct MapEditRecord
+    {
+        int was = 0, keyX = 0, keyY = 0;
+        bool removed = false;
+        int type = 0, x = 0, y = 0, heading = 0, look = 0;
+        int z = 0, pitch = 0, bank = 0;     // (after the others, when any is set: an older line reads as 0)
+    };
+    inline std::string MapEditText(const std::vector<MapEditRecord>& records)
+    {
+        std::string text = "; WoW Engine: the map's own scenery changed in the map edit panel\r\n"
+                           "; (type x y as loaded) remove | (type x y as loaded) set type x y heading look [z pitch bank]\r\n";
+        for (const MapEditRecord& r : records)
+        {
+            text += std::to_string(r.was) + " " + std::to_string(r.keyX) + " " + std::to_string(r.keyY);
+            if (r.removed) text += " remove";
+            else text += " set " + std::to_string(r.type) + " " + std::to_string(r.x) + " " + std::to_string(r.y) + " " +
+                         std::to_string(r.heading) + " " + std::to_string(r.look);
+            if (!r.removed && (r.z || r.pitch || r.bank))
+                text += " " + std::to_string(r.z) + " " + std::to_string(r.pitch) + " " + std::to_string(r.bank);
+            text += "\r\n";
+        }
+        return text;
+    }
+    inline std::vector<MapEditRecord> ParseMapEdits(std::string_view text)
+    {
+        std::vector<MapEditRecord> out;
+        size_t at = 0;
+        while (at < text.size())
+        {
+            size_t end = text.find('\n', at);
+            if (end == std::string_view::npos) end = text.size();
+            std::string line(text.substr(at, end - at));
+            at = end + 1;
+            if (const size_t note = line.find(';'); note != std::string::npos) line.resize(note);
+            MapEditRecord r;
+            char word[16] = {};
+            if (std::sscanf(line.c_str(), "%d %d %d %15s", &r.was, &r.keyX, &r.keyY, word) < 4 || r.was <= 0) continue;
+            if (std::string_view(word) == "remove") r.removed = true;
+            else if (std::string_view(word) != "set" ||
+                     std::sscanf(line.c_str(), "%*d %*d %*d %*s %d %d %d %d %d %d %d %d", &r.type, &r.x, &r.y, &r.heading, &r.look, &r.z, &r.pitch, &r.bank) < 3 || r.type <= 0)
+                continue;
+            out.push_back(r);
+        }
+        return out;
     }
 }

@@ -83,58 +83,6 @@ fixed. "Mouse only" marks what has no key yet.
   with its group icons; give an order and Enter does nothing more. Win or lose: the result is your side's, and Last
   replay plays it the same. R in another demo starts it again. The seed book lists favourites, then games, then demos
   seen. The Pause key pauses your own battle and a replay.
-- [ ] (round 636) The v0.3.5 draft release (docs/RELEASE-STEPS.md, step 4): the notes start with "# WoW Engine v0.3.5" and
-  "What's new since v0.3.4"; each zip has the programs, PATCHNOTES.md and the readmes, Windows' with WoW_patched.exe and
-  its two DLLs; the launcher's Options says "Patch notes (v0.3.5 update 636)".
-- [ ] (round 635) War map: hold the left button on the mini-map and drag until a message box comes up (a battle, new
-  research); let go and move the mouse: the map stays still and the box's button works (checked headless, a war map
-  skirmish against the build before).
-- [ ] (round 634) Battle map, M: the large map's dots sit where the small minimap's do (checked headless: a skirmish's
-  side by side), and follow the units as they move.
-- [ ] (round 634) Auto Resolve: two ironclads against a lorry or a construction vehicle win the sector; the log has
-  "settled by strength" with both sides' figures. A small force against a large one loses as before.
-- [ ] (round 633) Keys, Every key: set Caps Lock (or any key) as Left Ctrl; holding it with a digit on the battle map
-  keeps a group, and the real Ctrl doesn't. Set a pad button as Escape: it opens and closes the menus. Set a key as
-  Left click: it clicks where the pointer is. Swap two letters (two rows): each acts as the other in the editors.
-- [ ] (round 632) Keys pages: two new groups, "Walk about's keys" and "The earth drawing's keys"; F8, F9 and X on the
-  battle map's pages, Delete and Insert on the battle map editor's. Move "Walk forward" to another key: walking about,
-  the new key walks while held and W does nothing. Move "Battle walk about" to another key: it opens walk about and
-  leaves it. Move "Drawing brush" in the earth drawing: the new key picks the brush, B nothing; Ctrl+Z still undoes.
-- [ ] (round 631) War map: + / - and the wheel zoom in and out (twice either way, never black past the map's edge), Z
-  back; the mini-map's box follows; a click on a counter or sector picks what's under the pointer when zoomed; the
-  edge scroll works at the same border. In the editor with units picked, + / - size their groups.
-- [ ] (round 631) War map clock: speed 0 (the 0 key) moves the date about 16 hours a second, 9 about 14, 5 about 6,
-  4 about 4, as the original. Keys pages: move "War map speed 7" to another key: that key sets 7, the 7 key nothing.
-- [ ] (round 630) A Martian battle with an electric fence and no Power Plant: at the start the fence stands with no
-  wires, they show for a moment, then it's dead. With a finished Power Plant on the map, the wires show from the start.
-- [ ] (round 629) Display Settings: Lock the mouse "on the maps" in a window: the pointer can't leave the window on
-  the war map or a battle map, and can on the menus; "always" holds it everywhere; Alt+Tab still leaves.
-- [ ] (round 629) Smooth key scrolling on: hold an arrow on the war map and a battle map: the view glides up to speed and
-  eases to a stop; Ctrl doubles it; off again, a press jumps as before. Walk about's arrows still walk.
-- [ ] (round 629) Keys: rebind "Clock speed 3" to another key; it sets speed 3 on the war map, and 3 no longer does.
-- [ ] (round 629) Modern Gameplay, Original Options: set the no-build border to 4 and build nearer a battle map's edge;
-  The original's values puts every row back.
-- [ ] (round 628) Martian electric fences with no Power Plant on the map: within a few seconds the wires go dead and
-  vehicles can drive through; with a finished plant they keep flickering and stay live.
-- [ ] (round 628) Order a vehicle across a big map, end the battle before it arrives, come back to the sector: it
-  starts at the place it was ordered to.
-- [ ] (round 628) Retreat a group through an arrow: its counter heads to that sector on the war map. Hover an arrow:
-  "Retreat to" and the sector's name. The right-click Retreat item is gone once one side is empty.
-- [ ] (round 628) War map, F3-F5 view: click a resource bar; it becomes the shown one and the others dim.
-- [ ] (round 628) Change [Screen] "Scroll Speed": the battle map's edge scrolling follows it.
-- [ ] (round 627) An ini from an older version with [Modern] "Seasonal touches" = 0: start the game once and the
-  line and its comment are gone from WoWRevived.ini; the same after a reinstall and after Restore Defaults. With
-  WOWENGINE_DATE=12-25 the Santa hats and the line of cheer show on the main menu.
-- [ ] (round 626) A random campaign with moved homes (Skirmish, More choices, homes): take the Martians' home and
-  the VICTORY movie plays; lose your own and DEFEAT plays. On the original earth, London lost is the Humans' defeat
-  and sector 3 taken their victory, as before.
-- [ ] (round 626) Back on the war map after a battle, the voice matches the battle's box: attack a sector and lose
-  ("Attack failed"), defend one and win ("Invaders repelled"), attack and win ("Attack successful"), defend and lose
-  ("Sector lost"); with Auto Resolve too.
-- [ ] (round 625) A made earth (Multiverse) or a random campaign with moved homes: take or find an empty sector that
-  fights on London's or the Grampians' battle map but isn't a home, move a construction unit in and open the Build
-  List: the Command Post (Humans) or Communications Centre (Martians) is offered and, built, lets the sector build
-  everything else. London and sector 3 on the original earth behave as before.
 - [ ] (round 624) Two computers, Start Network Game with a Password (stars as you type; Alt+V shows it, again hides
   it): join from the other with no password ("this match needs a password"), then a wrong one ("the password is
   wrong"; the host's waiting screen says a player was turned away and still waits), then the right one: the match
@@ -372,7 +320,7 @@ fixed. "Mouse only" marks what has no key yet.
 - [ ] (round 562) Skirmish, War map, More choices, Opening battle: the front. Start: the briefing and a battle in an enemy
   sector beside yours; win or Auto Resolve it and the war map goes on. Your home attacked the same. A custom campaign with
   "opening battle = 30" (London, both sides there in its start file) opens on that battle. make_release.py on Windows:
-  out/WoWEngine-v0.3.5.zip, its folder WoWEngine-v0.3.5 (the version in CMakeLists.txt).
+  out/WoWEngine-v0.3.4.zip, its folder WoWEngine-v0.3.4.
 - [ ] (round 561) Battle map editor: Shift+L at both ends of a straight road, then L, L, L across the map, L on the
   last point again: a road laid along the points, curved; Ctrl+L, more points: straight. Ctrl+Z takes back a point.
   K the same with a railway. J, J across a river: a bridge (Shift+J the kind). A battle skirmish's code shows roads=.
@@ -387,7 +335,7 @@ fixed. "Mouse only" marks what has no key yet.
   WoWEngine.ini: the main menu on two pages at 640 x 480 (Next Page, the heading and Exit on both), one page with
   Longer menu pages on a tall screen. The Mods menu's *Menus file* row cycles Off / Read and written / Read only.
   Windows: make_release.bat by double click (no Native Tools prompt) builds the original's DLLs.
-- [ ] (round 558) Windows: make_release.bat from the "x64 Native Tools Command Prompt": out\WoWEngine-v0.3.5\resources\original
+- [ ] (round 558) Windows: make_release.bat from the "x64 Native Tools Command Prompt": out\WoWEngine-v0.3.4\resources\original
   has WoW_patched.exe, Smackw32.dll and _inmm.dll. An install from the discs: HumanMartianPlaylist.m3u8 in the main
   folder listing the eight tracks; from .iso images (no music): no playlist; the .bin/.cue given later: the playlist.
 - [ ] (round 557) Windows: the launcher's Options, Play with: the original game, with a WoWRevived.ini that already
@@ -942,7 +890,7 @@ Humans and one as the Martians: readme/README-MULTIPLAYER.txt says how to play. 
   through a text-mode copy).
 - Narration: the three with an `.mp3` read their briefing out as it's shown, at Master x Speech, and stop on Begin
   Campaign. Not heard headless (no sound device there).
-- Auto Resolve Battle, Battle Options' bottom button: in a battle with both sides, the stronger side left (round 634: AI.ojd strength) takes
+- Auto Resolve Battle, Battle Options' bottom button: in a battle with both sides, the side with more men left takes
   the sector, the debriefing counting the other's objects; with only one side, as Return to Warmap.
 
 ## CD Music Volume (update 268)

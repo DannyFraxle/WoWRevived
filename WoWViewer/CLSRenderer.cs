@@ -8,43 +8,49 @@ namespace WoWViewer
         // ── Tile-type colour table ─────────────────────────────────────────────
         private static readonly int[] TileArgb = BuildTileArgb();
 
+        // The tile colour for a tile ID, for the 3D view's flat shading. The same table the 2D view
+        // uses, so the ground reads the same way in both views.
+        public static int TileColour(int tileId) => TileArgb[tileId & 0xFF];
+
+        // The engine's own reading of the ATM byte: type = byte & 15, slope = (byte >> 4) + 1, and
+        // IsWater(type) is type 1, 2 or 3. The old table indexed by the whole byte, so land bytes
+        // 4 to 16 (flat ground with slope 1) were coloured blue as if they were water, which is the
+        // light blue on the flat areas and mountains.
         private static int[] BuildTileArgb()
         {
-            // Terrain type colour table — derived from height/usage analysis of all 30 maps.
-            // 121 tile IDs are organised in 8 base-type groups of 16 (IDs 1–128, 121 used).
-            // Type 1 (IDs 1–16) is split into three water sub-types by variant offset.
-            //   ID 1       = Deep Water    (100% height=0, open sea)
-            //   IDs 2–5    = Shallow Water (avg height 6, tripod-wading depth)
-            //   IDs 6–16   = Coastal       (transition to beach)
-            //   IDs 17–32  = Beach
-            //   IDs 33–48  = Grass
-            //   IDs 49–64  = Road
-            //   IDs 65–80  = Rock
-            //   IDs 81–96  = Highland
-            //   IDs 97–112 = Mountain
-            //   IDs 113–128= Peak
             var c = new int[256];
-            c[0] = unchecked((int)0xFF000000); // unused
-
-            void Fill(int from, int to, int r, int g, int b)
+            for (int b = 0; b < 256; b++)
             {
-                int argb = unchecked((int)(0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b));
-                for (int i = from; i <= Math.Min(to, 255); i++) c[i] = argb;
+                int type = b & 15;          // the low nibble is the terrain type
+                int slope = (b >> 4) + 1;   // the high nibble plus one is the slope, 1 is flat
+
+                int argb;
+                if (type == 0) argb = unchecked((int)0xFF000000); // unused
+                else if (type >= 1 && type <= 3) // water, three shades by type
+                {
+                    if (type == 1) argb = unchecked((int)0xFF1A2A4A); // deep water
+                    else if (type == 2) argb = unchecked((int)0xFF2A4A6A); // medium water
+                    else argb = unchecked((int)0xFF3A5A7A); // shallow water
+                }
+                else // land, shaded by slope: flat is a little darker than steep
+                {
+                    float bright = 0.75f + Math.Min(slope, 8) * 0.03f; // slope 1 is 0.78, slope 8 is 0.99
+                    int r, g, b2;
+                    if (type >= 4 && type <= 8) { r = 0x7A; g = 0x6A; b2 = 0x5A; } // road, grey
+                    else if (type == 9) { r = 0x5A; g = 0x4A; b2 = 0x3A; } // dirt, dark brown
+                    else if (type == 10) { r = 0x6A; g = 0x5A; b2 = 0x4A; } // rock, grey
+                    else if (type == 11) { r = 0x8A; g = 0x7A; b2 = 0x6A; } // sand, light brown
+                    else if (type == 12) { r = 0x4A; g = 0x7A; b2 = 0x3A; } // grass, green
+                    else if (type == 13) { r = 0x5A; g = 0x8A; b2 = 0x4A; } // grass variant, lighter green
+                    else if (type == 14) { r = 0x9A; g = 0x8A; b2 = 0x7A; } // stone, light grey
+                    else { r = 0xAA; g = 0x9A; b2 = 0x8A; } // any other land type, grey
+                    r = Math.Min(255, (int)(r * bright));
+                    g = Math.Min(255, (int)(g * bright));
+                    b2 = Math.Min(255, (int)(b2 * bright));
+                    argb = unchecked((int)(0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b2));
+                }
+                c[b] = argb;
             }
-
-            Fill(1, 1, 0x1A, 0x2A, 0x6A); // Deep Water
-            Fill(2, 5, 0x3A, 0x6A, 0x9A); // Shallow Water
-            Fill(6, 16, 0x5A, 0x7A, 0x8A); // Coastal
-            Fill(17, 32, 0xC8, 0xB5, 0x60); // Beach
-            Fill(33, 48, 0x4A, 0x7A, 0x3A); // Grass
-            Fill(49, 64, 0x7A, 0x6A, 0x5A); // Road
-            Fill(65, 80, 0x8A, 0x7A, 0x6A); // Rock
-            Fill(81, 96, 0x9A, 0x8A, 0x7A); // Highland
-            Fill(97, 112, 0xAA, 0xAA, 0xAA); // Mountain
-            Fill(113, 128, 0xEE, 0xEE, 0xFF); // Peak
-            // Any IDs above 128 get a visible magenta so they stand out if encountered
-            Fill(129, 255, 0xFF, 0x00, 0xFF);
-
             return c;
         }
 
@@ -108,7 +114,9 @@ namespace WoWViewer
                 if (model.Tiles != null && row < model.TileH && col < model.TileW)
                     baseArgb = TileArgb[model.Tiles[row * model.TileW + col]];
 
-                float bright = hgt == 0 ? 0.25f : 0.35f + hgt / (float)maxH * 0.65f;
+                // The tile colour already carries its slope shading, so the height only adds a little
+                // relief: flat areas stay flat and do not get lighter just from being high.
+                float bright = hgt == 0 ? 0.55f : 0.85f + hgt / (float)maxH * 0.15f;
                 int r = Math.Min(255, (int)(((baseArgb >> 16) & 0xFF) * bright));
                 int g = Math.Min(255, (int)(((baseArgb >> 8) & 0xFF) * bright));
                 int b = Math.Min(255, (int)(((baseArgb) & 0xFF) * bright));

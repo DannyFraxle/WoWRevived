@@ -19,7 +19,18 @@ namespace wow
         Video(const Video&) = delete;
         Video& operator=(const Video&) = delete;
 
-        bool Open(const char* title, int width, int height, bool fullScreen, std::string& error);
+        // (V034-PLAN.md 4.3, step 2) what shows the frame buffer in place of SDL_Renderer: the GPU's (platform/Gpu3D.h),
+        // the window given to it
+        struct Presenter
+        {
+            virtual ~Presenter() = default;
+            virtual bool Attach(SDL_Window* window) = 0;
+            virtual bool Present(const uint32_t* pixels, int width, int height, bool stretch) = 0;
+        };
+
+        // presenter: the window shown through it if it takes the window, else through SDL_Renderer as always
+        bool Open(const char* title, int width, int height, bool fullScreen, std::string& error, Presenter* presenter = nullptr);
+        bool Presenting() const { return presenter != nullptr; }
 
         int Width() const { return width; }
         int Height() const { return height; }
@@ -41,6 +52,7 @@ namespace wow
     private:
         SDL_Window* window = nullptr;
         SDL_Renderer* renderer = nullptr;
+        Presenter* presenter = nullptr;
         SDL_Texture* texture = nullptr;
         int width = 0, height = 0;
         bool stretch = false;

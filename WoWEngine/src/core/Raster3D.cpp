@@ -48,12 +48,15 @@ namespace wow::r3d
         sh = h * super;
         colour.assign(size_t(sw) * size_t(sh), 0xFF000000u);
         depth.assign(colour.size(), 0.0f);
+        ordered.assign(colour.size(), 0.0f);
     }
 
     void Target::Clear(uint32_t c)
     {
         std::fill(colour.begin(), colour.end(), c);
         std::fill(depth.begin(), depth.end(), 0.0f);
+        std::fill(ordered.begin(), ordered.end(), 0.0f);
+        shadowed.assign(colour.size(), 0);
     }
 
     void Target::Sky(const Camera& cam, uint32_t top, uint32_t horizonColour)
@@ -65,6 +68,8 @@ namespace wow::r3d
             std::fill_n(&colour[size_t(y) * size_t(sw)], sw, Lerp(top, horizonColour, t));
         }
         std::fill(depth.begin(), depth.end(), 0.0f);
+        std::fill(ordered.begin(), ordered.end(), 0.0f);
+        shadowed.assign(colour.size(), 0);
     }
 
     bool Sample(const Texture& t, double u, double v, uint32_t& out)
@@ -86,7 +91,9 @@ namespace wow::r3d
             cover += wgt;
         }
         if (cover < 0.5) return false;
-        out = 0xFF000000u | uint32_t(std::lround(acc[0] / cover)) << 16 | uint32_t(std::lround(acc[1] / cover)) << 8 | uint32_t(std::lround(acc[2] / cover));
+        const Shade f = t.shade ? ShadeAt(t, u, v) : Shade{};
+        auto ch = [&](int c) { return uint32_t(std::lround(std::clamp(acc[c] / cover * f.gain[c] + f.add[c], 0.0, 255.0))); };
+        out = 0xFF000000u | ch(0) << 16 | ch(1) << 8 | ch(2);
         return true;
     }
 
@@ -125,6 +132,26 @@ namespace wow::r3d
         return true;
     }
 
+    Shade ShadeAt(const Texture& t, double u, double v)
+    {
+        if (!t.shade || t.shadeW <= 0 || t.shadeH <= 0) return {};
+        const double sx = std::clamp((u - 0.5) * t.shadeScale, 0.0, double(t.shadeW - 1));
+        const double sy = std::clamp((v - 0.5) * t.shadeScale, 0.0, double(t.shadeH - 1));
+        const int x0 = std::min(int(sx), std::max(0, t.shadeW - 2)), y0 = std::min(int(sy), std::max(0, t.shadeH - 2));
+        const int x1 = std::min(x0 + 1, t.shadeW - 1), y1 = std::min(y0 + 1, t.shadeH - 1);
+        const double ax = sx - x0, ay = sy - y0;
+        Shade s;
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < 2; k++)
+            {
+                auto at = [&](int x, int y) { return double((t.shade[(size_t(y) * size_t(t.shadeW) + size_t(x)) * 2 + size_t(k)] >> (8 * c)) & 255); };
+                const double top = at(x0, y0) * (1 - ax) + at(x1, y0) * ax, bottom = at(x0, y1) * (1 - ax) + at(x1, y1) * ax;
+                const double b = top * (1 - ay) + bottom * ay;
+                if (k == 0) s.gain[c] = b / 32.0; else s.add[c] = (b - 128.0) * 2.0;
+            }
+        return s;
+    }
+
     namespace
     {
         struct FlatCtx { const Texture* tex; uint32_t colour; };
@@ -157,6 +184,15 @@ namespace wow::r3d
         Raster(cam, v, depthBias, ShadeIndexed, &tex);
     }
 
+    void Target::Shadow(const Camera& cam, const Vertex v[3], const Texture& tex, double depthBias)
+    {
+        if (shadowed.size() != colour.size()) shadowed.assign(colour.size(), 0);
+        shadowing = true;
+        const FlatCtx ctx{ &tex, 0 };
+        Raster(cam, v, depthBias, ShadeFlat, &ctx);
+        shadowing = false;
+    }
+
     void Target::Raster(const Camera& cam, const Vertex v[3], double depthBias, Shader shader, const void* ctx)
     {
         constexpr double Near = 4;
@@ -185,6 +221,15 @@ namespace wow::r3d
             }
         }
         if (n < 3) return;
+        // (SetOrder) an object's: its band and its reference point's distance ahead, as the camera has them
+        const bool object = hasOrder && !shadowing;
+        double band = 0, refDistance = 0;
+        if (object)
+        {
+            const double yaw = cam.yaw * Pi / 180.0;
+            band = OrderBand(order, cam.x, cam.y, std::cos(yaw), std::sin(yaw));
+            refDistance = (order.rx - cam.x) * f[0] + (order.ry - cam.y) * f[1] + (order.rz - cam.z) * f[2];
+        }
         const double focal = Focal(cam.fov, sw);
         struct Scr { double x, y, iz, uz, vz, lz; };
         Scr s[4];
@@ -222,11 +267,25 @@ namespace wow::r3d
                     const double z = 1.0 / iz;
                     const float d = float(1.0 / std::max(1.0, z - depthBias));
                     const size_t at = size_t(py) * size_t(sw) + size_t(px);
-                    if (d <= depth[at]) continue;
+                    if (d <= depth[at]) continue;       // (an object's: the ground in front of it)
+                    // an object's: over another object only if it's nearer by the battle's order (or, of the same
+                    // band, its own depth); the ground's depth left as it was
+                    const float e = object ? OrderValue(band, refDistance, z - depthBias) : 0.0f;
+                    if (object && e <= ordered[at]) continue;
                     uint32_t out = 0;
                     const double tu = (wa * a.uz + wb * b.uz + wc * cc.uz) * z, tv = (wa * a.vz + wb * b.vz + wc * cc.vz) * z;
                     const double tl = (wa * a.lz + wb * b.lz + wc * cc.lz) * z;
                     if (!shader(ctx, tu, tv, tl, out)) continue;
+                    if (shadowing)
+                    {
+                        // a shadow: what's there times its colour, once
+                        if (shadowed[at]) continue;
+                        shadowed[at] = 1;
+                        const uint32_t was = colour[at];
+                        auto ch = [&](int sh) { return uint32_t((((was >> sh) & 255) * ((out >> sh) & 255) + 127) / 255) << sh; };
+                        colour[at] = 0xFF000000u | ch(16) | ch(8) | ch(0);
+                        continue;
+                    }
                     if ((out >> 24) < 0xFF)
                     {
                         // (round 548) half over what's there, each channel averaged; the depth left as it was
@@ -235,7 +294,8 @@ namespace wow::r3d
                         continue;
                     }
                     colour[at] = out;
-                    depth[at] = d;
+                    if (object) ordered[at] = e;
+                    else depth[at] = d;
                 }
             }
         }

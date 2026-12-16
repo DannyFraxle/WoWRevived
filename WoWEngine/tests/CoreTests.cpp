@@ -1149,6 +1149,57 @@ TEST("the 3D rasteriser: projection, depth, textures and see-through texels (rou
     CHECK_EQ(pic[0], 0xFF204060u);
 }
 
+TEST("the 3D rasteriser's objects: one over another by the battle's order, by depth within one and against the ground")
+{
+    using namespace wow::r3d;
+    Camera cam;
+    cam.x = 0; cam.y = 0; cam.z = 100; cam.yaw = 270; cam.pitch = 90; cam.fov = 90;
+    Target t(64, 64, 2);
+    t.Clear(0xFF000000u);
+    const Vertex g1[3] = { { -60, -60, 0 }, { 60, -60, 0 }, { 60, 60, 0 } };
+    const Vertex g2[3] = { { -60, -60, 0 }, { 60, 60, 0 }, { -60, 60, 0 } };
+    t.SetOrder(nullptr);
+    t.Triangle(cam, g1, nullptr, 0xFF00FF00u);
+    t.Triangle(cam, g2, nullptr, 0xFF00FF00u);
+    // the nearer by the battle's order (its key larger: further down the map) drawn first, low; the further
+    // drawn after it, higher (nearer the camera): the nearer by the order stays over it
+    const Order nearer{ 0, 100, 0, 0, 0 }, further{ 0, -100, 0, 0, 0 };
+    const Vertex low[3] = { { -10, -10, 10 }, { 10, -10, 10 }, { 0, 10, 10 } };
+    const Vertex high[3] = { { -10, -10, 60 }, { 10, -10, 60 }, { 0, 10, 60 } };
+    t.SetOrder(&nearer);
+    t.Triangle(cam, low, nullptr, 0xFFFF0000u);
+    t.SetOrder(&further);
+    t.Triangle(cam, high, nullptr, 0xFF0000FFu);
+    CHECK_EQ(t.At(64, 64), 0xFFFF0000u);
+    // within one object, its own depth: its higher face over its lower, either way round
+    t.SetOrder(&nearer);
+    t.Triangle(cam, high, nullptr, 0xFFFFFF00u);
+    CHECK_EQ(t.At(64, 64), 0xFFFFFF00u);
+    t.Triangle(cam, low, nullptr, 0xFFFF0000u);
+    CHECK_EQ(t.At(64, 64), 0xFFFFFF00u);
+    // the ground in front of an object hides it, whatever its order
+    Target u(64, 64, 2);
+    u.Clear(0xFF000000u);
+    const Vertex h1[3] = { { -60, -60, 80 }, { 60, -60, 80 }, { 60, 60, 80 } };
+    const Vertex h2[3] = { { -60, -60, 80 }, { 60, 60, 80 }, { -60, 60, 80 } };
+    u.SetOrder(nullptr);
+    u.Triangle(cam, h1, nullptr, 0xFF00FF00u);
+    u.Triangle(cam, h2, nullptr, 0xFF00FF00u);
+    u.SetOrder(&nearer);
+    u.Triangle(cam, high, nullptr, 0xFF0000FFu);
+    CHECK_EQ(u.At(64, 64), 0xFF00FF00u);
+    // seen from the other side (turned half round), the order turns with it
+    Camera back = cam;
+    back.yaw = 90;
+    Target v(64, 64, 2);
+    v.Clear(0xFF000000u);
+    v.SetOrder(&further);
+    v.Triangle(back, low, nullptr, 0xFFFF0000u);
+    v.SetOrder(&nearer);
+    v.Triangle(back, high, nullptr, 0xFF0000FFu);
+    CHECK_EQ(v.At(64, 64), 0xFFFF0000u);
+}
+
 TEST("the 3D rasteriser's 8-bit textures: a shade table's levels, see-through colour 0, kept to the face's texels (round 546)")
 {
     using namespace wow::r3d;

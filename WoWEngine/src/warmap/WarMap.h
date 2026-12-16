@@ -152,28 +152,14 @@ namespace wow
         void Update() override;
         void Draw(Canvas& canvas) const override;
         std::optional<Command> OnKey(int sdlKey) override;
-        bool ScrollBy(int dx, int dy) override { cameraX += dx; cameraY += dy; Clamp(); return true; }     // (round 629)
         std::optional<Command> OnMouseButton(int x, int y, bool down) override;
         std::optional<Command> OnRightButton(int x, int y, bool down) override;
         void SetQuickCancelTimeout(int ticks) { quickCancelTimeout = ticks; }
-        // (round 631) [Main] "Game Frequency" (dword_4B84C8): the clock's hours a second are spread over its updates
-        void SetGameFrequency(int f) { gameFrequency = std::max(1, f); }
         // (round 533, V034-PLAN.md 3.2c, [Modern] "Martian map weather moving") thin cloud drifting over a made earth's
         // sea on the Martians' map as it's shown, `strength` 1 as the painted weather's own (0 none), from `seed`
         void SetMovingWeather(double strength, uint32_t seed) { movingWeather = strength; movingWeatherSeed = seed; weatherTexture.clear(); }
-        void SetViewSize(int width, int height) { SetView(width, height, width, height); }  // MODERN FIX: the view at the view size (docs/MODERN.md "Resolution")
-        // (round 631, the owner: "5 worthwhile adding a zoom there as well") the picture's size and the size of the
-        // map's view drawn into it, scaled (smaller is closer); the two the same is the game's own view. The view's
-        // middle stays where it was.
-        void SetView(int pictureW, int pictureH, int landW, int landH);
-        int PictureW() const { return pictureW; }
-        int LandW() const { return viewW; }
-        int LandH() const { return viewH; }
-        // the map picture's size, which the zoomed-out view mustn't pass
-        int MapPictureW() const { return MapW(); }
-        int MapPictureH() const { return MapH(); }
-        // (round 631) + and - are the editor's group size while it has units picked
-        bool GroupKeysTaken() const { return editing && !match && !selection.empty(); }
+        void SetViewSize(int width, int height);    // MODERN FIX: the view at the view size (docs/MODERN.md "Resolution")
+        int PictureW() const { return viewW; }
         // MODERN: the panels' space (the view's size over the HUD scale)
         void SetHudSize(int w, int h);
         // (round 502, [Modern] "HUD layout", V034-PLAN.md 2.9) 1 mirrored, 2 flipped, 3 both: where the panel, the
@@ -183,7 +169,7 @@ namespace wow
         void SetHudOffsets(const hud::Offsets& o) { hudOffsets = o; }
         bool HudMirrored() const { return (hudLayout & 1) != 0; }
         bool HudFlipped() const { return (hudLayout & 2) != 0; }
-        int PictureH() const { return pictureH; }
+        int PictureH() const { return viewH; }
         // [Tweak] "Res Stack XO" / "Res Stack YO" (dword_4EA154 / 4EA16C: 4, 16): the Resource view's facility stack
         void SetResourceStack(int xo, int yo) { resStackX = xo; resStackY = yo; }
         // [Colours] "Info Page Text" (word_4B9424, 15) and "Messagebox Detail" (word_4B9428, 21)
@@ -399,7 +385,7 @@ namespace wow
         {
             int y = 4 + logScroll;
             for (const LogLine& line : log) if (line.life > 0 || line.state == 1) y += 16;
-            return hudH > 0 ? y * pictureH / hudH : y;
+            return hudH > 0 ? y * viewH / hudH : y;
         }
         // (update 300, the agents' review) what's only this player's of the war map, kept across a network match's
         // recovery, which builds the map again from the host's save: the view's place and kind and the messages
@@ -470,10 +456,6 @@ namespace wow
         // a battle unit's health (+0xC4) put back in its war map object as a battle leaves it
         void SetUnitHealth(int ref, int slot, int health);
         void SetUnitPlace(int ref, int slot, float x, float y);   // (update 302) where the battle left it
-        // (round 628) where it was still going (its route's end, BattleGroup::goals), kept with the place it's for;
-        // a place set again without one clears it
-        void SetUnitGoal(int ref, int slot, float x, float y);
-        void RetreatsGo(int sector, const std::vector<std::pair<int, int>>* retreated);   // (round 628) 0x4217E0
         void RemoveBattleUnits(const std::vector<std::pair<int, int>>& dead); // (object, slot) of each vehicle destroyed
         int battleDead[2] = { 0, 0 };    // vehicles destroyed in the battle just fought, the player's and the other side's
         void SetStatusStrip(bool on) { statusStrip = on; }   // [Modern] "War map status strip"
@@ -709,7 +691,6 @@ namespace wow
         }
         void CentreOnSector(int sector);
         void CentreOnMini(int x, int y);
-        void ReleaseHolds();             // (round 635) a box coming up lets go of whatever the button held
         int OwnHeartland() const;     // the sector where most of this player's counters are
         bool InMatch() const { return match; }
         // [Tweak] "Distance Crippler VX" and "VY" (0.5) and "Resource Buffer" (30)
@@ -737,9 +718,7 @@ namespace wow
         Rect MiniMapRect() const;
         int ViewW() const;
         int ViewH() const;
-        int viewW = 640, viewH = 480;   // (round 631) the map's view, in the map's pixels: the picture's size unless zoomed
-        int pictureW = 640, pictureH = 480;
-        mutable std::vector<uint32_t> landPixels;   // (round 631) the zoomed view before it's scaled to the picture
+        int viewW = 640, viewH = 480;
         // MODERN (the HUD scale): the space the panels are laid out in; the view's size unless the scale is set.
         // The mouse is kept in the panels' space; MapX / MapY turn it into the view's pixels for what is on the map.
         int hudW = 640, hudH = 480;
@@ -767,7 +746,6 @@ namespace wow
         bool dragging = false;           // the mini-map
         bool draggingSpeed = false;      // the speed slider, held
         void SetSpeedFromX(int x);
-        int gameFrequency = 30;          // (round 631) [Main] "Game Frequency", the updates a second
         int speed = 0;                   // index into warmap::Speeds (the calendar's +0x24; 0 when it's made)
         // Time running (world +0x64, 0x41A6C0): on, it's the player's action 0xA and the opponent's 0xC; off, 0xB
         // and 0xD. Each on adds one to world +0x68 (0x8050 / 0x8054), each off takes one away and stops the
@@ -965,8 +943,7 @@ namespace wow
         std::map<int, int> aiWeights;                   // word_518B10
         std::array<int, warmap::SectorCapacity + 1> aiCooldown{}; // each sector's +0x68: days before it's invaded again
         std::array<int, warmap::SectorCapacity + 1> sectorHours{}; // +0x6C: hours towards the next day
-        float ObjectStrength(int counter) const;
-        int ResolveWinner(int sector, const int men[2], int holder) const;  // (round 634) an unfought battle's winner, by strength        // 0x441E70
+        float ObjectStrength(int counter) const;        // 0x441E70
         int AiClass(int type) const;                    // 0x441EB0
         void AiApplyUpgrade(int type);                  // 0x442D80
         std::vector<int> SectorObjects(int sector, bool players, int kind) const;
@@ -1067,12 +1044,6 @@ namespace wow
         int hotButton = -1;              // the panel button under the mouse (3: the Research button)
         bool researchHeld = false;       // the Research button, pressed
         int resourceKind = 0;            // the Resource view's kind, 0-2 (dword_4E9F40; F3-F5 or Space)
-        // (round 628) the battle units still going as a battle map was left: by object and slot, the route's end and
-        // the place it was set with (a goal is used only while the unit's place is still that one: a unit moved,
-        // removed or taken to another object since loses it). For the session only, as the game's +0xF4 / +0xF8.
-        struct UnitGoal { float x, y, placeX, placeY; };
-        std::map<int, std::map<int, UnitGoal>> unitGoals;
-        int barHeld = -1;                // (round 628) the Resource view's bar the left button went down on (ResourceBarAt), or -1
         bool panelShown = true;          // the mini-map and its frame (Tab, 0x41A450)
 
         struct PanelLayout { Rect frame, mini, buttons[3], research; };
@@ -1144,7 +1115,6 @@ namespace wow
         Rect SpeedRect() const;
         void DrawCalendar(Canvas& canvas) const;
         int CounterAt(int screenX, int screenY) const;
-        int ResourceBarAt(int hudX, int hudY) const;     // (round 628) the Resource view's bar there (TipOwner's 20000 + ...), or -1
         int lastPressCounter = -1, lastPressAt = 0;     // (round 464) the editor's double click on a travelling counter
         std::vector<int> counterDrag;                    // (round 479) the counters carried in the editor
         std::vector<int> counterDropped;                 // and those set down, for the front end's EditMoveCommand

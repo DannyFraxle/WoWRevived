@@ -49,7 +49,10 @@ namespace wow::landmaker
     std::vector<uint8_t> WriteCls(const Land& land, const Ground& ground, uint64_t seed, int variants = 6);
     // (round 373, the battle map editor) the same, its ground taken from `ground` at the same places (a map edited:
     // its own ground, drawn with its top at `groundTop`), so the ground not changed looks as it did
-    std::vector<uint8_t> WriteClsAligned(const Land& land, const Ground& ground, int groundTop, const Terrain* keepHeader = nullptr);
+    // (the map edit panel) original: the map before any edit; a cell whose heights differ from it takes the texel its
+    // own place on the ground had there (as WriteClsDraped), so raised or lowered ground keeps its painting
+    std::vector<uint8_t> WriteClsAligned(const Land& land, const Ground& ground, int groundTop, const Terrain* keepHeader = nullptr,
+                                         const Terrain* original = nullptr);
     // (round 409, TASKLIST A6, the clone brush) a disc of the picture (its texels and water) copied from one place to another, the undrawn left as they were;
     // the ground the original painted (its roads, fields, towns) carried to where it's wanted
     void CloneGround(Ground& ground, int fromX, int fromY, int toX, int toY, int radius);

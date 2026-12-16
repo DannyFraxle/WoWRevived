@@ -54,7 +54,6 @@ years of work the owner has marked as after the release. What stands between now
   shape: plain F keys inside the editors' own screens (earth editor, drawing, save, AI and OJD editors, where the F keys
   are free), Ctrl kept where the game's own F keys live, or an option ([Keys]) choosing which; each key already a
   [Keys] setting, so the player can rebind meanwhile.
-- [ ] R5d. (Round 636, the owner: "can you update release notes md accordingly for the next release, version numbers and all, look around and do one last tidy up as well for any documentation that might still be on the previous version number etc") v0.3.5: the release notes (docs/RELEASE-NOTES.md) and the steps (docs/RELEASE-STEPS.md) ready, docs on the old version brought up to date; the owner releases, then the version goes to 0.3.6.
 - [x] R14. (Round 605, players' reports after v0.3.4) Several defence guns selected at once by Shift (and a drag box
   over guns); Mined Wire Walls set off by walkers and breaking post by post; the youlikeit cheat's build times in
   battle's Build List.
@@ -72,7 +71,7 @@ years of work the owner has marked as after the release. What stands between now
   guides the launcher lists, the keyboard page)
 - [x] R9. Seasonal touches (round 424, the owner): Santa hats on the main and pause menus on 25 December and a line of
   cheer for each side under them in the five languages, by the player's own local date ([Modern] "Seasonal touches",
-  **off by default**; done in 424; round 627: always on, the setting retired); the days in one table (src/core/Seasons.h) and a calendar of all 366 days made
+  **off by default**; done in 424); the days in one table (src/core/Seasons.h) and a calendar of all 366 days made
   from it (docs/CALENDAR.md, tools/make_calendar.py), so a day's cheer is a line added; in the long run a touch for
   special days or every day of the year (hats, simple dress-up, mirrored), events of their own, and a "turn every
   touch on" button (Round 588, V034-PLAN.md 7.1: Christmas done (round 424, the calendar's table); the other days split to R9b)
@@ -308,24 +307,6 @@ wanted ("run the review workflow"), and R5 (Run workflow with release ticked, th
   all of the documentation accordingly as well, including the main readme section 15") the network password (N5),
   then this list and the documentation checked against the code: N5, J1b, K1 and item 24 ticked; J1e, J1f, K2 and
   24a brought up to date; Phase O's notes corrected. Done round 624.
-- [x] M21. (Round 628, another player's notes; the owner: "2 needs fixing", "7 fixing this is also worthwhile", "8 that definitely needs fixing then") Power Plant and electric fences, destinations kept, retreat counters and tooltip, resource bar clicks, battle Scroll Speed.
-- [x] M22. (Round 629, the owner: "3 are worthwhile additional options", "in the long run every key should be rebindable") mouse lock and smooth key scrolling options; rebindable keys, the speed keys first; an Original Options page under Modern Gameplay. Later: war map zoom ("5 worthwhile adding a zoom there as well"). Done in round 629 but the war map zoom.
-- [x] M27. (Round 634, the owner: "did we also look at the auto resolve, apparently 2 ironclads in human vs human lost against a truck which shouldnt happen, how does auto resolve in battles work out strength etc") Auto Resolve by the original's AI.ojd strength, not the head count.
-- [ ] M28. (Round 634, the owner: "the minimaps also look terrible because they are low res but that is a separate issue, we could look at rerendering the minimaps via the terrain or an overhead render or something in the future as a modern option") A Modern option: the minimaps drawn again from the battle map's ground (or an overhead render of the 3D view) at the size shown, sharp on the large map (M), the game's own pictures kept as the default.
-- [x] M29. (Round 635, the owner: "the notification should take priority and the moving around on the minimap be released") A message box coming up lets go of a mini-map drag (and whatever else the button held), war map and battle map.
-- [ ] M27b. (Round 634) The arena's measure of the closest pairings (a top-mark lorry group against first-mark ironclads), to see whether the weights want a Modern adjustment for Auto Resolve.
-- [x] M26. (Round 633, the owner: "everything should always be rebindable because of accessibility generally") Every key: any key the game reads moved to any key, mouse or pad button, everywhere (modifiers and clicks too). Nothing fixed.
-- [x] M25. (Round 632, the owner: "in the long run every key should be rebindable") walk about's 27 keys and the earth drawing's 17 as Keys groups; F8, F9, X on the battle map's pages, Delete and Insert on the editor's. Still fixed: Escape, Ctrl+digit, the drawing's Ctrl+Z / Ctrl+Y, the earth editor's own screen.
-- [x] M24. (Round 631, the owner: "5 worthwhile adding a zoom there as well", "could you check the time as the user says they think it might run slower or different to the original") war map zoom; the clock's speed table (0x4BA470) made the original's, over "Game Frequency"; the speed keys' rebinding checked. Next: the rest of the keys rebindable (walk about, the editors' fixed keys).
-- [x] M23. (Round 630, the owner: "we will also need to do the hiding of the wires after all of this") the electric fence's wires hidden for an update when wired with no Power Plant (0x48C650). Then: war map zoom; the rest of the keys rebindable (walk about, the editors' fixed keys).
-- [x] M20. (Round 627, the owner: "just strip that ini option altogether, heck its one day a year, it doesnt need to be an ini option. So make sure the ini gets updated on a reinstall etc as well.") the seasonal touches always on;
-  [Modern] "Seasonal touches" retired: its line and comment leave WoWRevived.ini at the engine's start, an install or
-  reinstall and Restore Defaults, and presets skip it. Done round 627.
-- [x] M19. (Round 626, the owner: "Losing the capital is losing the game I believe, so we also need to check and match that behaviour in such a way that it matches the original game behaviour.") both capitals end the war as in the original; the ending, the capital sound
-  and the AI's capital weights by the earth's homes; and the battle result's voice for a sector that didn't change hands
-  (a player's report). Done round 626.
-- [x] M18. (Round 625, a player's report: "One thing of note is that the battlemap which in the OG game contains the capital sector (London/Grampian Mountains) somehow prevents me from building anything like a Command Post when unoccupied.") the capital's building asked for only in the side's own home; a
-  Command Post or Communications Centre everywhere else. Done round 625.
 - [x] A6k. (Round 614, the owner: "we should also flatten railway tracks a little or entirely, gauge how they are done
   across the original maps") made maps' railway beds levelled as measured on the originals; [Modern] "Level made
   railways". Done round 614.

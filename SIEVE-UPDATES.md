@@ -341,15 +341,3 @@ level, scenario or record can name every one it depends on: the combination, not
 | 622 | 622 (the engine at 383) | - | - | WoWLauncher and the installer: the original game's Larger Minimaps (made at twice the size, swapped into MAPS.WoW as it starts); the original game's options page begun. |
 | 623 | 623 (the engine at 383) | - | - | WoWLauncher: the original game's options page with all of the old launcher's settings and its Advanced page; the loose minimaps gone from the release. |
 | 624 | 624 (the engine at 383) | - | - | WoW Engine: an optional password for network matches (protocol 5, a hash of the host's challenge, never saved); the task list and the documentation checked against the code. |
-| 625 | 625 (the engine at 383) | - | - | WoW Engine: a Command Post (or Communications Centre) can be built in sectors fighting on London's or the Grampians' map that aren't a home (a player's report). |
-| 626 | 626 (the engine at 383) | - | - | WoW Engine: losing either capital ends the war as in the original; on moved homes and made earths a win now plays VICTORY; the voice after a failed attack or a held defence says so. |
-| 627 | 627 (the engine at 383) | - | - | WoW Engine: the seasonal touches always on; the old setting leaves WoWRevived.ini at the next start, an install or reinstall. |
-| 628 | 628 (the engine at 383) | - | - | WoW Engine: the Martian Power Plant powers the electric fences; units reach their route's end next visit; retreat moves the counters and the arrows have tooltips; war map resource bars clickable; battle map Scroll Speed. |
-| 629 | 629 (the engine at 383) | - | - | WoW Engine: Lock the mouse and Smooth key scrolling options; the war map's clock speeds rebindable; Original Options under Modern Gameplay. |
-| 630 | 630 (the engine at 383) | - | - | WoW Engine: the Martian electric fence laid with no Power Plant starts with its wires hidden, as in the original. |
-| 631 | 631 (the engine at 383) | - | - | WoW Engine: war map zoom; the war map clock at the original's speeds (speeds 5-10 were too slow). |
-| 632 | 632 (the engine at 383) | - | - | WoW Engine: walk about's and the earth drawing's keys, and the battle map's F8, F9, X, Delete and Insert, can be changed on the Keys pages. |
-| 633 | 633 (the engine at 383) | - | - | WoW Engine: every key can be moved (Keys, Every key), modifiers and clicks too, for accessibility. |
-| 634 | 634 (the engine at 383) | - | - | WoW Engine: Auto Resolve weighs each side's strength (the original's AI figures), not the number of units; the large battle map's (M) dots in the right places again. |
-| 635 | 635 (the engine at 383) | - | - | WoW Engine: a war map message coming up while the mini-map is dragged lets the drag go (the map no longer follows the mouse with the button up). |
-| 636 | 636 (the engine at 383) | - | - | WoW Engine: v0.3.5's release notes and release steps ready; docs on an older version number brought up to date. |

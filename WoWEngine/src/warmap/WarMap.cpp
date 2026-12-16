@@ -151,27 +151,14 @@ namespace wow
         LayoutAll();
     }
 
-    void WarMap::SetView(int w, int h, int lw, int lh)
+    void WarMap::SetViewSize(int w, int h)
     {
         w = std::max(GameW, w);
         h = std::max(GameH, h);
-        lw = std::max(2, lw);
-        lh = std::max(2, lh);
-        if (w == pictureW && h == pictureH && lw == viewW && lh == viewH) return;
         const int cx = cameraX + viewW / 2, cy = cameraY + viewH / 2;
-        viewW = lw;
-        viewH = lh;
-        if (w == pictureW && h == pictureH)
-        {
-            // (round 631) only the zoom: the same pictures
-            cameraX = cx - viewW / 2;
-            cameraY = cy - viewH / 2;
-            Clamp();
-            return;
-        }
-        if (hudW == pictureW && hudH == pictureH) { hudW = w; hudH = h; }     // (the panels' space follows unless scaled)
-        pictureW = w;
-        pictureH = h;
+        if (hudW == viewW && hudH == viewH) { hudW = w; hudH = h; }     // (the panels' space follows unless scaled)
+        viewW = w;
+        viewH = h;
         std::map<std::string, std::string> wide;
         if (w > warmap::MapWidth)
         {
@@ -725,14 +712,13 @@ namespace wow
     }
 
     // The calendar's tick (0x41F6C0): an hour asked for by a click on the calendar ("Advance time", +0x30), or
-    // else the speed's hours a second over the updates of a second ("Game Frequency", dword_4B84C8, which
-    // 0x41F640 divides by; round 631, it was 30 whatever the setting); whole hours move the date on (0x41B770).
+    // else the speed's hours a second over the 30 updates of a second; whole hours move the date on (0x41B770).
     // Returns the game hours that went by.
     float WarMap::ClockTick()
     {
         float before = game.ticks;
         if (forcedHours > 0) { forcedHours--; game.ticks += 1.0f; }
-        else game.ticks += warmap::Speeds[speed] / float(gameFrequency);
+        else game.ticks += warmap::Speeds[speed] / 30.0f;
         int hours = int(game.ticks) - int(before);
         if (hours > 0) warmap::AdvanceDate(game.dateTime, hours);
         hoursPassed = hours;
@@ -812,57 +798,6 @@ namespace wow
     {
         if (ref < 0 || size_t(ref) >= table.size() || slot < 0) return;
         table[size_t(ref)].SetBattlePlace(size_t(slot), x, y);
-        if (auto it = unitGoals.find(ref); it != unitGoals.end()) it->second.erase(slot);
-    }
-
-    // (round 628) The objects that retreated from sector s's battle map (0x418980 -> 0x4217E0, 0x80BA giving each
-    // one's sector): each out of its counter. The player's (+0x24 0) go by a war map route to that sector (0x41FFF0
-    // finds one from s to it not yet set out, else 0x424160 makes it; here the objects retreating the same way share
-    // one): a counter on its way there, arriving in its route's hours. The computer's are put there at once (0x4219C0).
-    void WarMap::RetreatsGo(int s, const std::vector<std::pair<int, int>>* retreated)
-    {
-        if (!retreated) return;
-        std::map<int, int> routeTo;     // the sector -> the route going there from s
-        std::map<int, int> entries;
-        for (const auto& [ref, to] : *retreated)
-        {
-            if (to < 1 || to > warmap::Count()) continue;
-            for (size_t i = 0; i < counters.size(); i++)
-            {
-                Counter& k = counters[i];
-                if (k.sector != s || k.Travelling()) continue;
-                auto it = std::find(k.refs.begin(), k.refs.end(), ref);
-                if (it == k.refs.end()) continue;
-                const int type = k.type, kind = k.kind;
-                const bool players = k.players;
-                k.refs.erase(it);
-                k.count = std::max(0, k.count - 1);
-                if (k.count == 0) { FreeCounter(int(i)); k.sector = 0; k.refs.clear(); }
-                if (players)
-                {
-                    const int n = AddCounter(type, s, players, ref, kind);
-                    if (n < 0) break;
-                    int& route = routeTo[to];
-                    if (route == 0) route = ++nextRoute;
-                    StartRoute(n, { s, to }, entries[to]++, route);
-                    SDL_Log("War map: object %d retreats from sector %d to %d by route %d", ref, s, to, route);
-                }
-                else
-                {
-                    const int n = AddCounter(type, to, players, ref, kind);
-                    if (n >= 0) Arrive(n, to, s);
-                }
-                break;
-            }
-        }
-    }
-
-    void WarMap::SetUnitGoal(int ref, int slot, float x, float y)
-    {
-        if (ref < 0 || size_t(ref) >= table.size() || slot < 0) return;
-        const auto places = table[size_t(ref)].BattlePositions();
-        if (size_t(slot) >= places.size()) return;
-        unitGoals[ref][slot] = { x, y, places[size_t(slot)].first, places[size_t(slot)].second };
     }
 
     // 0x422AB0 over one of a sector's lists: of every battle unit of every object in it that isn't being repaired
@@ -1967,10 +1902,7 @@ namespace wow
         // deployment puts it at the way in (or the command building), as a new one
         if (sector != previous)
             for (int ref : k.refs)
-            {
                 if (ref >= 0 && size_t(ref) < table.size()) table[size_t(ref)].ClearVehiclePlaces();
-                unitGoals.erase(ref);   // (round 628)
-            }
         k.sector = sector;
         k.entered = ++enterSeq;     // (update 306: at the sector's list's end, 0x47D190)
         // the unit goes into the sector (0x429E80 -> 0x429DB0), which then belongs to whoever alone is in it
@@ -2112,10 +2044,8 @@ namespace wow
         // 0x484DF0 (the war map view's tick): with the mouse within the border of an edge, the view moves by the
         // mouse's distance from the centre over (half the width / Scroll Speed), both ways at once (0x7A)
         // *Provisional*: the border is the full-screen one (4); in a window the game uses 32
-        // (round 631: the border in the picture's pixels, whatever the zoom)
-        const int px = mouseX < 0 ? mouseX : int(int64_t(mouseX) * pictureW / hudW), py = mouseY < 0 ? mouseY : int(int64_t(mouseY) * pictureH / hudH);
         if (mouseX >= 0 && !dragging &&
-            !(px > EdgeZoneNow() && px < pictureW - EdgeZoneNow() && py > EdgeZoneNow() && py < pictureH - EdgeZoneNow()))
+            !(MapX(mouseX) > EdgeZoneNow() && MapX(mouseX) < viewW - EdgeZoneNow() && MapY(mouseY) > EdgeZoneNow() && MapY(mouseY) < viewH - EdgeZoneNow()))
         {
             const int div = std::max(1, (viewW / 2) / scrollStep);
             cameraX -= (viewW / 2 - MapX(mouseX)) / div;
@@ -2141,20 +2071,8 @@ namespace wow
     void WarMap::Draw(Canvas& canvas) const
     {
         Crumb("war map: drawing");
-        if (viewW == canvas.Width() && viewH == canvas.Height())
-        {
-            DrawMap(canvas);
-            DrawCounterDrag(canvas);    // (round 479) the editor's carried counters
-        }
-        else
-        {
-            // (round 631) zoomed: the map's view drawn at its own size and scaled to the picture, as the battle's
-            landPixels.resize(size_t(viewW) * size_t(viewH));
-            Canvas land(landPixels.data(), viewW, viewH, res);
-            DrawMap(land);
-            DrawCounterDrag(land);
-            ScaleInto(landPixels.data(), viewW, viewH, canvas.Pixels(), canvas.Width(), canvas.Height());
-        }
+        DrawMap(canvas);
+        DrawCounterDrag(canvas);    // (round 479) the editor's carried counters
         LayPanels(canvas.Pixels(), canvas.Width(), canvas.Height(), hudW, hudH, panelUnder, panelOver, [&](uint32_t* pixels, int w, int h) {
             Canvas panels(pixels, w, h, res);
             DrawPanels(panels);
@@ -2694,7 +2612,6 @@ namespace wow
             static constexpr int FacilityTypes[6] = { 47, 48, 49, 108, 109, 110 };
             const bool human = res.Human();
             const int hudX = x, hudY = y;
-            if (const int bar = ResourceBarAt(x, y); bar >= 0) return bar;
             x = MapX(x);        // (the widgets are on the map)
             y = MapY(y);
             for (int s = 1; s <= warmap::Count(); s++)
@@ -2704,6 +2621,12 @@ namespace wow
                 for (int kind = 0; kind < 3; kind++)
                 {
                     const size_t k6 = size_t((human ? 0 : 3) + kind);
+                    if (const IndexedImage* bar = res.GetFrame(0xB9 + kind, 0))
+                    {
+                        const int h = std::clamp(int(double(economy[size_t(s)].effSupply[k6]) * double(1.0f / 3.0f)), 0, bar->height);
+                        const int bx = wx + kind * 32 - bar->width / 2 - 32, by = wy - 8 - h;
+                        if (x >= bx && y >= by && x < bx + bar->width && y < by + h) return 20000 + s * 8 + kind * 2;
+                    }
                     const auto unit = unitData.find(FacilityTypes[k6]);
                     const IndexedImage* face = res.GetFrame(0x77, unit == unitData.end() ? 0 : unit->second.counterFrame);
                     if (!face) continue;
@@ -2818,7 +2741,7 @@ namespace wow
     {
         if (owner < 100 || size_t(owner - 100) >= popup.size()) return std::nullopt;
         const Rect& r = popup[size_t(owner - 100)].rect;      // in the panels' space
-        return std::make_pair(int(int64_t(r.x + r.w - 4) * pictureW / hudW), int(int64_t(r.y) * pictureH / hudH));
+        return std::make_pair(int(int64_t(r.x + r.w - 4) * viewW / hudW), int(int64_t(r.y) * viewH / hudH));
     }
 
     std::string WarMap::TipText(int owner, int level) const
@@ -3037,26 +2960,6 @@ namespace wow
         return out;
     }
 
-    // (round 634, a player's report: two ironclads lost an Auto Resolve to a truck) a battle settled off the battle map
-    // goes to the stronger side by the original's own measure of strength, the war map AI's (0x441E70): each object's
-    // battle units left times its type's AI.ojd weight (an ironclad 187-333, a construction truck 25-35, a factory 0),
-    // over each side's units and constructions in the sector. It had been the side with more battle units, which a
-    // truck's five beat two ironclads' one each. With nothing that fights on either side, the head count; then the holder
-    int WarMap::ResolveWinner(int sector, const int men[2], int holder) const
-    {
-        double strength[2] = { 0, 0 };
-        for (const Counter& k : counters)
-        {
-            if (k.sector != sector || k.Travelling() || k.kind > 1 || k.count <= 0) continue;
-            auto w = aiWeights.find(k.type);
-            strength[k.players ? 0 : 1] += double(w == aiWeights.end() ? 0 : w->second) * CrewOf(k);
-        }
-        SDL_Log("War map: battle in sector %d settled by strength, %.0f against %.0f (battle units %d against %d)",
-                sector, strength[0], strength[1], men[0], men[1]);
-        if (strength[0] != strength[1]) return strength[0] > strength[1] ? 0 : 1;
-        return men[0] > men[1] ? 0 : men[1] > men[0] ? 1 : holder;
-    }
-
     void WarMap::FightBattle(const std::vector<int>* lost, const std::vector<std::pair<int, int>>* retreated,
                              int controlLevel, bool controlByPlayer, bool forfeit, bool resolve)
     {
@@ -3086,7 +2989,6 @@ namespace wow
         if (!(units[0] + facilities[0]) || !(units[1] + facilities[1]))
         {
             if (pendingBattle == s) { pendingBattle = 0; battle[size_t(s)] = false; }
-            RetreatsGo(s, retreated);   // (round 628: with no battle on too, as 0x4217E0 goes through every sector)
             // what died on the battle map all the same (the battle units' deaths reach their war map objects as they
             // happen, 0x8057 / 0x80A0 -> 0x428D70, whether or not a battle was on): taken out of their counters
             if (lost)
@@ -3103,7 +3005,28 @@ namespace wow
             return;
         }
         const int holder = owner[size_t(s)] == 0 ? 0 : 1;
-        RetreatsGo(s, retreated);
+        // units that left the battle map by a reinforcement point go to its sector (*provisional*: each object taken
+        // out of its counter into a new one there, arriving as from the battle's sector)
+        if (retreated)
+            for (const auto& [ref, to] : *retreated)
+            {
+                if (to < 1 || to > warmap::Count()) continue;
+                for (size_t i = 0; i < counters.size(); i++)
+                {
+                    Counter& k = counters[i];
+                    if (k.sector != s || k.Travelling()) continue;
+                    auto it = std::find(k.refs.begin(), k.refs.end(), ref);
+                    if (it == k.refs.end()) continue;
+                    const int type = k.type, kind = k.kind;
+                    const bool players = k.players;
+                    k.refs.erase(it);
+                    k.count = std::max(0, k.count - 1);
+                    if (k.count == 0) { FreeCounter(int(i)); k.sector = 0; k.refs.clear(); }
+                    const int n = AddCounter(type, to, players, ref, kind);
+                    if (n >= 0) Arrive(n, to, s);
+                    break;
+                }
+            }
         if (lost)
         {
             // fought on the battle map: each object whose battle units are all gone is taken out of its counter (the
@@ -3149,7 +3072,7 @@ namespace wow
                     if (k.kind == 0) { menLeft[side] += CrewOf(k); unitsLeft[side] += k.count; }
                     else facilitiesLeft[side] += k.count;
                 }
-                const int w = ResolveWinner(s, menLeft, holder);    // (round 634: by strength, not by head count)
+                const int w = menLeft[0] > menLeft[1] ? 0 : menLeft[1] > menLeft[0] ? 1 : holder;
                 const int l = 1 - w;
                 gone[l] += unitsLeft[l];
                 goneFacilities[l] += facilitiesLeft[l];
@@ -3164,11 +3087,7 @@ namespace wow
             auto absolute = [&](int rel) { return human ? rel : 1 - rel; };
             report.sector = s;
             report.winner = absolute(winner);
-            // (round 626, a player's report: "whenever an attack fails [the voice] never says that the attack was
-            // repelled. Instead, they act as if the sector has been 'lost'") the report's +0x6C is the side that held
-            // the sector as the battle began, not the beaten side: a holder that won makes winner == +0x6C, the
-            // "no change" sounds of 0x41AED0 (0x13D invaders repelled, 0x13F attack failed)
-            report.loser = absolute(holder);
+            report.loser = absolute(1 - winner);
             report.gameOver = EndsCampaign(s, report.winner);   // (MODERN: the homes by the campaign)
             debriefing.fought = true;
             debriefing.civilWar = IsCivilWar(campaign);
@@ -3199,12 +3118,12 @@ namespace wow
             RevealAfterBattle(s, controlLevel, controlByPlayer);
             return;
         }
-        const int winner = ResolveWinner(s, men, holder); // relative: 0 the player (round 634: by strength)
+        const int winner = men[0] > men[1] ? 0 : men[1] > men[0] ? 1 : holder; // relative: 0 the player
         const bool human = PlayersHuman();
         auto absolute = [&](int rel) { return human ? rel : 1 - rel; };
         report.sector = s;
         report.winner = absolute(winner);
-        report.loser = absolute(holder);       // (round 626: the side holding the sector as the battle began, as above)
+        report.loser = absolute(1 - winner);
         report.gameOver = EndsCampaign(s, report.winner);   // (MODERN: the homes by the campaign)
         debriefing.fought = true;
         debriefing.civilWar = IsCivilWar(campaign);
@@ -3288,9 +3207,6 @@ namespace wow
                 else sounds.push_back(0x140);
             }
         }
-        // the holder kept the sector (winner == +0x6C): the player's defence held, 0x13D "Invaders repelled" (G84), or the
-        // player's attack failed, 0x13F (G83A); the sector changed hands above: 0x13C "Attack successful" (G82) or
-        // 0x140 "Sector lost" (G81), as the battle's own box says (0x49A-0x49D)
         else sounds.push_back(report.winner == player ? 0x13D : 0x13F);
     }
 
@@ -3307,10 +3223,8 @@ namespace wow
             const bool won = report.winner == OwnerCode(human, 0);
             return human ? (won ? 0x80FA : 0x80FB) : (won ? 0x80FC : 0x80FD);
         }
-        // (round 625) the earth's homes: with them moved, or on a made earth, the Martians' home taken was no ending
-        // (0, shown as a defeat) where the Humans' victory belongs
-        if (report.sector == warmap::Geo().martianHome && report.winner == 0) return human ? 0x80FA : 0x80FD;
-        if (report.sector == warmap::Geo().humanHome && report.winner == 1) return human ? 0x80FB : 0x80FC;
+        if (report.sector == 3 && report.winner == 0) return human ? 0x80FA : 0x80FD;
+        if (report.sector == 30 && report.winner == 1) return human ? 0x80FB : 0x80FC;
         return 0;
     }
 
@@ -3523,7 +3437,7 @@ namespace wow
             else
             {
                 OpenBox(res.String(0x4B0), sector, res.String(0x4B1), 0x8072); // "Invasion commencing" / "Attack"
-                sounds.push_back(warmap::IsHome(sector) ? 0x13A : 0x139);     // (round 625: the earth's homes)
+                sounds.push_back(sector == 3 || sector == 30 ? 0x13A : 0x139);
             }
             Log(res.String(0x210) + " " + name(sector));
             break;
@@ -3703,7 +3617,6 @@ namespace wow
     void WarMap::OpenBox(std::string text, int sector, std::string text2, int command)
     {
         infoBox = InfoBoxState{ std::move(text), std::move(text2), command, false, sector };
-        ReleaseHolds();
         // (update 282: in a network match a box is only this player's, and the clock is the match's, so it runs on)
         AutoStop();
         if (sector >= 1 && sector <= warmap::Count())
@@ -4007,7 +3920,7 @@ namespace wow
         if (command == 0x73) ClearSelection();
         if (command == EditSectorCommand) { sent = Command{ EditSectorCommand, param }; return; }
         // 0x4403A0: the object's information page, 32 right and 32 down of its point (0x4A3E60)
-        if (command == 0x808C && popupInfoText) { infoPage = InfoPage{ res.String(popupInfoText), popupInfoX + 0x20, popupInfoY + 0x20, popupInfoText }; ReleaseHolds(); }
+        if (command == 0x808C && popupInfoText) infoPage = InfoPage{ res.String(popupInfoText), popupInfoX + 0x20, popupInfoY + 0x20, popupInfoText };
         // an object's (0x428DFD): Build opens its window, the other its building tasks suspended or resumed
         if (command == 0x813E && param == 0x8065) OpenBuildWindow(popupObject);
         if (command == 0x80A9) Issue({ game::MapRetreat, 0, {}, { popupCounter } });
@@ -4038,33 +3951,10 @@ namespace wow
         return best ? best : OtherHome();
     }
 
-    // (round 635) A box, a question or an information page coming up takes the mouse: whatever the button was
-    // holding is let go at once (the mini-map's drag, the speed slider, the Research button, a counter pressed, a
-    // rubber band, the editor's carried counters). Before, the box swallowed the button's release, so a drag on
-    // the mini-map went on with the button up and the map followed the mouse until the next click. The slider is
-    // let go without starting time (the box has just stopped it).
-    void WarMap::ReleaseHolds()
-    {
-        dragging = false;
-        draggingSpeed = false;
-        researchHeld = false;
-        leftHeld = false;
-        pressedCounter = -1;
-        if (rubberBand)
-        {
-            rubberBand = false;
-            for (Counter& k : counters) k.inBand = false;
-            highlighted = 0;
-            previewSector = -1;
-        }
-        counterDrag.clear();
-    }
-
     void WarMap::ShowQuestion(std::string text)
     {
         if (infoBox) return;
         infoBox = InfoBoxState{ std::move(text), {}, QuestionCommand, true, 0, true };
-        ReleaseHolds();
         boxUp = true;           // (the events raised meanwhile wait behind it, as behind any box)
         sounds.push_back(0x198);
     }
@@ -4088,7 +3978,6 @@ namespace wow
         int x = HudX(px), y = HudY(py);     // the mouse comes in the picture's pixels and is kept in the panels' space
         mouseX = x;
         mouseY = y;
-        if (infoBox || infoPage) return;    // (round 635) a box or page has the mouse: nothing under it follows it
         if (!popup.empty())
         {
             // a WHotButton (0x434390): the mouse coming onto it (0x20) plays 0x194
@@ -4334,22 +4223,6 @@ namespace wow
                 leftHeld = false;
                 return std::nullopt;
             }
-        // (round 628, a player's notes: "Could we also have the ability to click on the associated resources to bring
-        // up their respective screens, as in the original game?") the Resource view's bars (ROHS, 0x426840): one
-        // takes the press, and the button let go on it posts 0x8113 with its kind (0x426BE5), which the world takes
-        // as F3-F5 do (0x41CBA8: dword_4E9F40 = the kind). The press isn't the map's, so time runs on.
-        if (viewMode == 3)
-        {
-            const int bar = ResourceBarAt(x, y);
-            if (down && bar >= 0) { barHeld = bar; return std::nullopt; }
-            if (!down && barHeld >= 0)
-            {
-                if (bar >= 0 && bar % 8 / 2 == barHeld % 8 / 2) resourceKind = bar % 8 / 2;
-                barHeld = -1;
-                return std::nullopt;
-            }
-        }
-        barHeld = -1;
         if (down)
         {
             // a counter of the player's takes the mouse (0x42BEB0 0x201); otherwise the band starts (0x201); either
@@ -4631,29 +4504,6 @@ namespace wow
     //    rect the first's size moved by kind x 32 - w / 2 - 32 and 8 from the waypoint, depth 6.
     // The facility row's click (0x80A3 -> 0x425E80, the row made again) isn't needed here, the row being worked out
     // as it's drawn. The tool tips are in (TipText).
-    // (round 628) The Resource view's bar under a HUD point: 20000 + sector x 8 + kind x 2 (TipOwner's numbering), or
-    // -1. A bar is its drawn part, as the widget's picture (+0xA4) is the bar's rows.
-    int WarMap::ResourceBarAt(int hx, int hy) const
-    {
-        const bool human = res.Human();
-        const int x = MapX(hx), y = MapY(hy);
-        for (int s = 1; s <= warmap::Count(); s++)
-        {
-            const warmap::Point wp = warmap::Waypoint(s);
-            const int wx = int(wp.x) - cameraX, wy = int(wp.y) - cameraY;
-            for (int kind = 0; kind < 3; kind++)
-            {
-                const size_t k6 = size_t((human ? 0 : 3) + kind);
-                const IndexedImage* bar = res.GetFrame(0xB9 + kind, 0);
-                if (!bar) continue;
-                const int h = std::clamp(int(double(economy[size_t(s)].effSupply[k6]) * double(1.0f / 3.0f)), 0, bar->height);
-                const int bx = wx + kind * 32 - bar->width / 2 - 32, by = wy - 8 - h;
-                if (x >= bx && y >= by && x < bx + bar->width && y < by + h) return 20000 + s * 8 + kind * 2;
-            }
-        }
-        return -1;
-    }
-
     void WarMap::DrawResourceWidgets(Canvas& canvas) const
     {
         static constexpr int FacilityTypes[6] = { 47, 48, 49, 108, 109, 110 };
@@ -4672,10 +4522,7 @@ namespace wow
                     const int full = bar->height;
                     const int h = std::clamp(int(double(economy[size_t(s)].effSupply[k6]) * double(1.0f / 3.0f)), 0, full);
                     const int bx = wx + kind * 32 - bar->width / 2 - 32, by = wy - 8 - h;
-                    // (round 628) the kind picked (dword_4E9F40) solid, the other two at 50% (0x426A67: the bar's
-                    // +0x14 bit 0, the blitter's blend, set unless its kind is the one picked)
-                    canvas.DrawSpriteRows(0xB9 + kind, 0, bx, by, full - h, h, 0,
-                                          kind == std::clamp(resourceKind, 0, 2) ? Canvas::Blend::Opaque : Canvas::Blend::Translucent);
+                    canvas.DrawSpriteRows(0xB9 + kind, 0, bx, by, full - h, h);
                     const int mark = int(double(h) - double(economy[size_t(s)].effDemand[k6]) * double(1.0f / 3.0f));
                     canvas.DrawSprite(0xBC, mark < 0 ? 1 : 0, bx - 2, by + mark - 2);
                 }
@@ -4892,17 +4739,14 @@ namespace wow
         int who = owner[size_t(sector)];
         if (who == 2) return false;
         bool human = who == 0 ? PlayersHuman() : OtherIsHuman();      // (MODERN: the holder's faction)
-        // (round 625) the earth's homes decide (warmap::IsCommandBuilding): the capital's form in the side's own home,
-        // 58 / 120 elsewhere (the game's test on the original earth)
+        int type = human ? (sector == 30 ? 278 : 58) : (sector == 3 ? 830 : 120);
         const std::vector<int> here = Finished(sector);
-        for (int type : here)
-            if (warmap::IsCommandBuilding(type, sector, human)) return true;
+        if (std::find(here.begin(), here.end(), type) != here.end()) return true;
         // MODERN (the civil wars): either form of the faction's command building, as each home's copy is the other
         // form's (core/CivilWar.cpp); in the game London's and sector 3's only ever stand in their own sectors
         if (!IsCivilWar(campaign)) return false;
-        for (int type : here)
-            if (human ? (type == 58 || type == 278) : (type == 120 || type == 830)) return true;
-        return false;
+        const int other = human ? (type == 278 ? 58 : 278) : (type == 830 ? 120 : 830);
+        return std::find(here.begin(), here.end(), other) != here.end();
     }
 
     // The types of the finished constructions and resources in a sector, both sides', one per object, from the live lists each
@@ -5514,8 +5358,7 @@ namespace wow
                       speed == 0 ? "stopped" : "running", speed);
         out += line;
         static const char* const Views[4] = { "?", "units", "constructions", "resources" };
-        std::snprintf(line, sizeof line, "view: %s (camera %d,%d; picture %d x %d%s)\n", Views[std::clamp(viewMode, 0, 3)], cameraX, cameraY, pictureW, pictureH,
-                      viewW != pictureW ? (", zoomed: the map's " + std::to_string(viewW) + " x " + std::to_string(viewH)).c_str() : "");
+        std::snprintf(line, sizeof line, "view: %s (camera %d,%d; picture %d x %d)\n", Views[std::clamp(viewMode, 0, 3)], cameraX, cameraY, viewW, viewH);
         out += line;
         if (infoBox)
         {
@@ -5570,8 +5413,6 @@ namespace wow
             int x = k.x - cameraX, y = k.y - cameraY;
             if (const IndexedImage* f = res.GetFrame(0x77, k.frame)) { x += f->width / 2; y += f->height / 2; }   // (its middle, to click)
             if (x < 0 || y < 0 || x >= viewW || y >= viewH) continue;
-            x = int(int64_t(x) * pictureW / viewW);     // (round 631: the picture's point when zoomed)
-            y = int(int64_t(y) * pictureH / viewH);
             auto u = unitData.find(k.type);
             const std::string type = u == unitData.end() ? std::to_string(k.type) : res.String(u->second.nameText);
             std::snprintf(line, sizeof line, "  %s%s x%d at %d,%d in %d %s%s%s\n", Selected(int(i)) ? "*" : "", type.c_str(), std::max(1, k.count), x, y,

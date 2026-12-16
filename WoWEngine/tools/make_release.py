@@ -21,6 +21,8 @@ and run this again.
   --build-dir   package the programs from this folder instead
   --seven-zip   also make a .7z with 7-Zip (7z or 7z.exe on the PATH, or in Program Files)
   --notes       make only the Discord and Steam notes
+  --here        update out/WoWEngine-v<version>/ in place from the build: nothing in it deleted first (what's
+                been added to it stays), no zip and no store notes (packbuild.cmd: a quick build to play from)
 """
 import argparse, os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
@@ -54,6 +56,28 @@ def build(preset):
 
 
 ORIGINAL_DLLS = ('Smackw32.dll', '_inmm.dll')
+
+
+def remove_tree(folder):
+    """The release folder taken away before it's made again. On Windows a file just written is often held for a moment
+    (the virus scanner reading it): each one in use is tried again for up to 10 seconds, and a read-only one is made
+    writable first, before giving up."""
+    import stat, time
+    def retry(func, path, _info):
+        for _ in range(40):
+            try:
+                os.chmod(path, stat.S_IWRITE)
+                func(path)
+                return
+            except PermissionError:
+                time.sleep(0.25)
+            except FileNotFoundError:
+                return
+        func(path)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(folder, onexc=retry)
+    else:
+        shutil.rmtree(folder, onerror=retry)
 
 
 def find_cmake():
@@ -241,6 +265,7 @@ def main():
     parser.add_argument('--build-dir')
     parser.add_argument('--seven-zip', action='store_true')
     parser.add_argument('--notes', action='store_true')
+    parser.add_argument('--here', action='store_true')
     args = parser.parse_args()
 
     ver = version()
@@ -261,9 +286,9 @@ def main():
 
     name = f'WoWEngine-v{ver}' + ('-debug' if args.debug else '')
     out = ROOT / 'out' / name
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
+    if out.exists() and not args.here:
+        remove_tree(out)
+    out.mkdir(parents=True, exist_ok=True)
 
     files = [
         (build_dir / ('WoWEngine' + EXE), True),
@@ -368,6 +393,8 @@ def main():
         if path.exists():
             if path.is_symlink():
                 target = out / path.name
+                if target.is_symlink() or target.exists():
+                    target.unlink()
                 target.symlink_to(os.readlink(path))
             else:
                 shutil.copy2(path, out / path.name)
@@ -440,6 +467,10 @@ def main():
         shutil.copytree(ROOT / 'Fractals', out / 'Fractals', dirs_exist_ok=True)
         print('  Campaigns/')
 
+    if args.here:
+        print(f'Updated {out} (no zip: --here)')
+        return
+
     archive = ROOT / 'out' / (name + '.zip')
     if archive.exists():
         archive.unlink()
@@ -467,3 +498,5 @@ if __name__ == '__main__':
         main()
     except subprocess.CalledProcessError as e:
         sys.exit(f'Stopped: {" ".join(e.cmd)} failed')
+    except PermissionError as e:
+        sys.exit(f'Stopped: {e.filename} is in use. Close WoW Engine (and WoWLauncher) if they\'re running from there, then run this again.')

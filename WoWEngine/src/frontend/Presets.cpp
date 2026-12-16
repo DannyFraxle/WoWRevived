@@ -201,7 +201,6 @@ namespace wow
                     }
             for (const presetfile::Line& l : p.lines)
             {
-                if (settingstable::IsRetired(l.section, l.key)) continue;     // (round 627: an older preset's retired setting)
                 if (ini.GetString(l.section.c_str(), l.key.c_str(), "") != l.value) changed++;
                 ini.SetString(l.section.c_str(), l.key.c_str(), l.value);
             }

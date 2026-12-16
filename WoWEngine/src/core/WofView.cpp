@@ -165,6 +165,8 @@ namespace wow
 
     void WofInstance::Transform(const Landscape& land, int heading, int x, int y, int z, bool upright)
     {
+        posed = true; stitched = false;
+        lastHeading = heading; lastX = x; lastY = y; lastZ = z; lastUpright = upright;
         topY = land.TopY();
         for (int k = 0; k < 3; k++) { boundMin[k] = 0x7FFF; boundMax[k] = -0x8000; }
         int32_t tilt[9];
@@ -252,6 +254,7 @@ namespace wow
 
     void WofInstance::Stitch(const BridgeJoint& joint, bool end)
     {
+        stitched = true;
         // {piece, point, joint point}: the deck (0) between the two decks' edges, the sides (1, 2 and 6, 7) from
         // the ground up to them, the rails (3, 4 and 5, 8) from the deck to the rail's top
         struct Copy { int piece, point, from; };
@@ -476,11 +479,105 @@ namespace wow
     void WofInstance::Faces(const Landscape::Sun& sun, std::vector<Face>& out, std::span<const PointSource> lights,
                             float wofBrightness, float level) const
     {
+        FacesOf(world, sun, out, lights, wofBrightness, level);
+    }
+
+    // MODERN (the owner: "Some units and buildings are not flat on the ground and are at an angle"): Transform turns
+    // every model by the battle view's camera, -110 of 4096 (9.7 degrees) about the model's x before its heading, so
+    // the 2D view sees more of their tops. The same pose made again without that turn (the same heading, point,
+    // ground tilt, frame and pieces) differs from it by one rigid move, Q = G Rx' G' (G the ground tilt, Rx the
+    // camera's turn: the heading cancels) and an offset, which is what's given: level = Q x posed + off, row by row.
+    // A part posed on one of its unit's points, and a gun's point, move with the unit's map, as they're rigid with it.
+    bool WofInstance::LevelMap(const Landscape& land, double q[9], double off[3]) const
+    {
+        if (!posed || stitched || pieces.empty()) return false;
+        int32_t tilt[9], m1[9], lm[9], lt[3];
+        GroundTilt(land, lastX, lastY, !lastUpright && groundFollow != 0, tilt);
+        Rotation(int16_t(0xFF92), 0x400 - lastHeading, 0x800, m1);
+        MatMul(tilt, m1, m1);
+        Rotation(0, 0x400 - lastHeading, 0x800, lm);
+        const Piece& r = pieces[size_t(root)];
+        if (frames)
+        {
+            const size_t k = Key(root);
+            const auto place = [&](size_t o, float sign) { return int16_t(int32_t(float(int32_t(U32At(file, k + o))) * sign * 16384.0f / keyScale)); };
+            Apply(lm, place(0x14, 1.0f), place(0x18, -1.0f), place(0x1C, 1.0f), lt);
+        }
+        else Apply(lm, r.pivot[0], -r.pivot[1], r.pivot[2], lt);
+        MatMul(tilt, lm, lm);
+        // Q = level's turn x posed's turn transposed (Apply's matrices: element (row i, column j) at [3j + i])
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+            {
+                double s = 0;
+                for (int k = 0; k < 3; k++) s += double(lm[3 * k + i]) * double(m1[3 * k + j]);
+                q[3 * i + j] = s / (4096.0 * 4096.0);
+            }
+        const int32_t d = (Mul(lt[1], sy) >> 16) + (Mul(lt[2], sz) >> 16);
+        std::vector<std::vector<std::array<int32_t, 3>>> levelWorld(pieces.size());
+        LevelWalk(root, lastX, lastY - d, lastZ - d, lm, lt, levelWorld);
+        // the offset from the two poses' middles
+        double mw[3] = {}, ml[3] = {};
+        size_t n = 0;
+        for (size_t p = 0; p < pieces.size() && p < world.size(); p++)
+            for (size_t i = 0; i < world[p].size() && i < levelWorld[p].size(); i++, n++)
+                for (int k = 0; k < 3; k++) { mw[k] += world[p][i][size_t(k)]; ml[k] += levelWorld[p][i][size_t(k)]; }
+        if (n == 0) return false;
+        for (int k = 0; k < 3; k++) { mw[k] /= double(n); ml[k] /= double(n); }
+        for (int i = 0; i < 3; i++) off[i] = ml[i] - (q[3 * i] * mw[0] + q[3 * i + 1] * mw[1] + q[3 * i + 2] * mw[2]);
+        return true;
+    }
+
+    // Walk's points, for LevelMap: the same turns and places, into `out`, nothing of the screen's touched
+    void WofInstance::LevelWalk(int p, int ox, int oy, int oz, int32_t mm[9], int32_t tt[3],
+                                std::vector<std::vector<std::array<int32_t, 3>>>& out) const
+    {
+        const Piece& piece = pieces[size_t(p)];
+        if (frames)
+        {
+            const size_t k = Key(p);
+            int32_t key[9];
+            for (int i = 0; i < 9; i++) key[i] = S16At(file, k + size_t(i) * 2);
+            MatMul(mm, key, mm);
+        }
+        auto& w = out[size_t(p)];
+        w.resize(size_t(piece.vertexCount));
+        for (int i = 0; i < piece.vertexCount; i++)
+        {
+            size_t o = size_t(vertices) + piece.vertexOffset + size_t(i) * 6;
+            int32_t v[3];
+            Apply(mm, S16At(file, o), S16At(file, o + 2), S16At(file, o + 4), v);
+            int32_t wx = Add(v[0], tt[0]), wy = Add(v[1], tt[1]), wz = Add(v[2], tt[2]);
+            wx = Add(Mul(wx, sx) >> 16, ox);
+            wy = Add(Mul(wy, sy) >> 16, oy);
+            wz = Add(Mul(wz, sz) >> 16, oz);
+            w[size_t(i)] = { wx, wy, wz };
+        }
+        for (int c : piece.children)
+        {
+            if (c < 0 || c >= int(pieces.size())) continue;
+            int32_t saveM[9], saveT[3];
+            std::copy(mm, mm + 9, saveM);
+            std::copy(tt, tt + 3, saveT);
+            const Piece& child = pieces[size_t(c)];
+            int32_t dd[3];
+            Apply(mm, child.pivot[0], child.pivot[1], child.pivot[2], dd);
+            for (int k = 0; k < 3; k++) tt[k] = Add(tt[k], dd[k]);
+            LevelWalk(c, ox, oy, oz, mm, tt, out);
+            std::copy(saveM, saveM + 9, mm);
+            std::copy(saveT, saveT + 3, tt);
+        }
+    }
+
+    void WofInstance::FacesOf(const std::vector<std::vector<std::array<int32_t, 3>>>& points, const Landscape::Sun& sun,
+                              std::vector<Face>& out, std::span<const PointSource> lights, float wofBrightness, float level) const
+    {
         for (int p : DepthOrder())
         {
             const Piece& piece = pieces[size_t(p)];
             if (hidden[size_t(p)]) continue;
-            const auto& w = world[size_t(p)];
+            if (size_t(p) >= points.size()) continue;
+            const auto& w = points[size_t(p)];
             if (size_t(piece.faceOffset) + size_t(piece.faceCount) * 10 > file.size()) continue;
             const bool flatPiece = LightPiece(p, sun, lights, wofBrightness, level);
             for (int f = 0; f < piece.faceCount; f++)
@@ -504,6 +601,7 @@ namespace wow
                 o.masked = (entry & 0x80000000u) != 0;
                 o.tex = &file[texAt];
                 o.texSize = file.size() - texAt;
+                o.id = p << 16 | f;
                 out.push_back(o);
             }
         }

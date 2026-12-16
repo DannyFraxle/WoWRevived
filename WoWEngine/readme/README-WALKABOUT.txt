@@ -50,6 +50,11 @@ game's own pictures: from the game's angle they look as they always do, turned t
 where the game never drew them. Trees stay pictures. Every change of view glides: F8 eases out of the battle's
 view and back into it (centred on what you were looking at), V eases down and up, Home back to the game's angle.
 
+[Modern] "Walk about GPU" = 1 draws the view on the graphics card (Vulkan, or Direct3D 12): the same picture,
+drawn many times quicker, at your monitor's rate, the camera and the units moving smoothly between the
+battle's updates. Set it before starting the game. Where the card can't, the view is drawn as before. Not yet
+on macOS.
+
 Turned round, a building's back is open: the game never drew it (a texture pack's model can close it).
 
 Unless you press P, nothing in the battle moves or changes while you walk. With "Walk about drawing" = 0 the view

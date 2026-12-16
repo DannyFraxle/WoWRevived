@@ -686,6 +686,7 @@ namespace wow::landmaker
     {
         thread_local int alignedTop = 1 << 30;
         thread_local const Terrain* drapeFrom = nullptr;     // (round 535) WriteClsDraped's original
+        thread_local bool drapeChangedOnly = false;           // (the map edit panel) only the cells whose heights changed
         thread_local const std::vector<int16_t>* drapeShift = nullptr;    // (round 539) each cell's shift to its painting
     }
 
@@ -763,11 +764,15 @@ namespace wow::landmaker
             }
     }
 
-    std::vector<uint8_t> WriteClsAligned(const Land& land, const Ground& ground, int groundTop, const Terrain* keep)
+    std::vector<uint8_t> WriteClsAligned(const Land& land, const Ground& ground, int groundTop, const Terrain* keep, const Terrain* original)
     {
         alignedTop = groundTop;
+        drapeFrom = original;
+        drapeChangedOnly = original != nullptr;
         std::vector<uint8_t> out = WriteCls(land, ground, 0);
         alignedTop = 1 << 30;
+        drapeFrom = nullptr;
+        drapeChangedOnly = false;
         // (the map's own top edge and projected height kept, so it sits where it did: header 0x14 to 0x20, 0x30)
         if (keep) { for (int i : { 5, 6, 7, 8, 12 }) Put32(out, size_t(i) * 4, keep->header[i]); }
         return out;
@@ -865,7 +870,7 @@ namespace wow::landmaker
                 const bool shore = std::min({ tl.h, tr.h, bl.h, br.h }) < 1.0 && std::max({ tl.h, tr.h, bl.h, br.h }) >= 1.0;
                 const int type = land.atm[size_t(row) * size_t(w - 1) + size_t(col)] & 15;
                 const bool wet = type >= 1 && type <= 3;
-                bool sameKind = false;
+                bool sameKind = false, keep = false;
                 int sdx = 0, sdy = 0;     // (round 539) the cell it takes its painting from (a town moved)
                 if (drape)
                 {
@@ -880,6 +885,14 @@ namespace wow::landmaker
                     }
                     const int was = ci < drape->tiles.size() ? drape->tiles[ci] & 15 : 4;
                     sameKind = (was >= 1 && was <= 3) == wet;
+                    // (the map edit panel) an edited map: only a cell whose heights changed is draped, the rest drawn
+                    // from the picture where they always were
+                    if (drapeChangedOnly && sameKind)
+                    {
+                        auto same = [&](int r, int c) { const size_t k = size_t(r) * size_t(w) + size_t(c); return land.heights[k] == drape->heights[k]; };
+                        keep = same(row, col) && same(row, col + 1) && same(row + 1, col) && same(row + 1, col + 1) && !sdx && !sdy;
+                        sameKind = !keep;
+                    }
                 }
                 for (int half = 0; half < 2; half++)
                 {
@@ -971,6 +984,14 @@ namespace wow::landmaker
                                     }
                                     if (const uint8_t tx = drapedTexel(u + pdx, v + pdy)) { bytes.push_back(char(tx)); continue; }
                                 }
+                            }
+                            if (keep)
+                            {
+                                // (unchanged: the picture's own pixel, whatever its height says of water; texelAt would put
+                                // a block of plain land or water where the two disagree, as they do along the original's shores)
+                                const int gx = xs + i + offX, gy = top + line + 400 + offY;
+                                if (gx >= 0 && gy >= 0 && gx < ground.width && gy < ground.height)
+                                    if (const uint8_t tx = ground.texels[size_t(gy) * size_t(ground.width) + size_t(gx)]) { bytes.push_back(char(tx)); continue; }
                             }
                             bool here = wet;
                             if (shore)
