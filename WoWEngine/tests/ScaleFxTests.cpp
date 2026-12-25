@@ -6,6 +6,7 @@
 #include "core/SharpMask.h"
 #include "core/FramePacer.h"
 #include "core/ScaleFx.h"
+#include "frontend/PanelLayer.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -241,3 +242,26 @@ TEST("scalefx: an 8-bit picture upscaled keeps its own indices, see-through and 
         for (int x = 0; x < w; x++) CHECK_EQ(int(big[size_t((y * 3 + 1) * w * 3 + x * 3 + 1)]), int(source[size_t(y * w + x)]));
 }
 
+
+TEST("panel layer: the 3D view's key is never mixed into a scaled panel's edges")
+{
+    for (const bool fx : { false, true })
+    {
+        scaleFxEnlarge = fx;
+        std::vector<uint32_t> picture(96 * 60, SceneKey), under, over;
+        // panels drawn at half the picture's size (HUD scale 200%) on a picture that is all 3D view
+        LayPanels(picture.data(), 96, 60, 48, 30, under, over, [](uint32_t* p, int w, int) {
+            for (int y = 5; y < 15; y++)
+                for (int x = 7; x < 21; x++) p[y * w + x] = 0xFFFFFFFFu;
+        });
+        size_t white = 0, other = 0;
+        for (const uint32_t c : picture)
+        {
+            white += c == 0xFFFFFFFFu;
+            other += c != 0xFFFFFFFFu && c != SceneKey;
+        }
+        CHECK(white > 0);
+        CHECK(other == 0);
+    }
+    scaleFxEnlarge = false;
+}

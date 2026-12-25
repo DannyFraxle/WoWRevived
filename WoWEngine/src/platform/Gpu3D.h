@@ -11,6 +11,7 @@
 // straight to the window: Present shows the game's canvas with the 3D view where the canvas has the Key colour.
 #pragma once
 #include "core/Raster3D.h"
+#include "core/SceneKey.h"
 #include "platform/Video.h"
 
 #include <cstdint>
@@ -69,9 +70,8 @@ namespace wow::gpu3d
     class Painter final : public r3d::Painter, public Video::Presenter
     {
     public:
-        // the canvas's colour where the 3D view shows through (0xXXRRGGBB, its unused top byte part of it, so
-        // nothing the game draws is it)
-        static constexpr uint32_t Key = 0x5A01FE02u;
+        // the canvas's colour where the 3D view shows through
+        static constexpr uint32_t Key = SceneKey;
 
         // the one shared painter, made on first use; nullptr when SDL_GPU has no device here (logged once).
         // WOWENGINE_GPU_DRIVER names the driver to try first (vulkan, direct3d12, metal); vulkan otherwise

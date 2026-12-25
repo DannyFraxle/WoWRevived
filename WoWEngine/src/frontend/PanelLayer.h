@@ -6,6 +6,7 @@
 #include "core/Dedither.h"
 #include "core/FrameTimes.h"
 #include "core/RowPool.h"
+#include "core/SceneKey.h"
 #include "core/ScaleFx.h"
 
 #include <algorithm>
@@ -49,6 +50,27 @@ namespace wow
                 if (fx < 0) fx = 0;
                 const int x0 = std::min(sw - 1, int(fx >> 16)), x1 = std::min(sw - 1, x0 + 1);
                 const uint32_t wx = uint32_t(fx & 0xFFFF) >> 8;
+                // (the owner: "green outlines on some of the 2d ui elements in the 3d mode") the 3D view's key is a
+                // colour of its own, not to be mixed: the pixel is the key where the key is most of it, else mixed
+                // from the others only
+                if (r0[x0] == SceneKey || r0[x1] == SceneKey || r1[x0] == SceneKey || r1[x1] == SceneKey)
+                {
+                    const uint32_t from[4] = { r0[x0], r0[x1], r1[x0], r1[x1] };
+                    const uint32_t weight[4] = { (256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy };
+                    uint32_t sum = 0, r = 0, g = 0, b = 0;
+                    for (int k = 0; k < 4; k++)
+                        if (from[k] != SceneKey)
+                        {
+                            sum += weight[k];
+                            r += ((from[k] >> 16) & 0xFF) * (weight[k] >> 8);
+                            g += ((from[k] >> 8) & 0xFF) * (weight[k] >> 8);
+                            b += (from[k] & 0xFF) * (weight[k] >> 8);
+                        }
+                    const uint32_t n = sum >> 8;
+                    out[x] = sum < 0x8000 || !n ? SceneKey
+                           : 0xFF000000u | std::min(255u, r / n) << 16 | std::min(255u, g / n) << 8 | std::min(255u, b / n);
+                    continue;
+                }
                 auto mix = [&](int shift) {
                     const uint32_t a = (r0[x0] >> shift) & 0xFF, b = (r0[x1] >> shift) & 0xFF;
                     const uint32_t c = (r1[x0] >> shift) & 0xFF, d = (r1[x1] >> shift) & 0xFF;
