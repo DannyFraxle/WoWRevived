@@ -8,6 +8,13 @@ The definitive preservation patch and revival project for the classic Rage Softw
 
 **NEW : WoWEngine** - the game's engine rebuilt from the ground up in modern C++ and SDL3, natively for Windows, macOS and Linux. It runs on the original disc files, aims to play exactly like the original, and includes all of the features and file fixes made for WoWRevived, plus a Modern Options menu with battle zoom, HUD scaling, group keys, more save slots and more. See [Decomp/Recomp - WoWEngine](#decomprecomp---wowengine) below.
 
+**DannyFraxle : FX3D Mod**
+Added Vulcan 3D Engine and some true 3D accelerated features like uncapped frame rate and anisotropic textures
+The 'F8' Key switches between 2D and 3D render modes if 3D Map is enabled in the main menu settings.
+
+**DannyFraxle : Simple Map Editor**
+Added simple map editor in 'Editor' mode using the 'Y' key
+
 **The state space** - how many earths and maps there are to make: about **10^218,221** within the original game's limits ( every one playable by the original executable ) and about **10^218,568** within WoW Engine's. The original's frame is the lens; WoW Engine opens it up and folds back into it. ( Counted by `wowdump --statespace` and shown on the earth editor's Files menu; WoWEngine/docs/STATESPACE.md "The earths' space"; the chart below, and every digit of both numbers in [WoWEngine/docs/statespace](WoWEngine/docs/statespace). )
 
 ![The state space: the original game inside WoW Engine](WoWEngine/docs/statespace/chart.svg)
