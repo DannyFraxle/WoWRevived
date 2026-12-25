@@ -122,7 +122,8 @@ namespace wow
                 float x, y;
                 std::memcpy(&x, &c.ids[k + 2], 4);
                 std::memcpy(&y, &c.ids[k + 3], 4);
-                SetUnitPlace(ref, slot, x, y);
+                if (slot < 0) SetUnitGoal(ref, -1 - slot, x, y);     // (round 628) its route's end, after its place
+                else SetUnitPlace(ref, slot, x, y);
             }
             break;
         case game::MapBuild: BuildAction(a, b, c.args[2], false); break;
@@ -144,6 +145,7 @@ namespace wow
         case game::BattleSuspend: ToggleSuspend(a); break;
         case game::MapBattle:
             // (update 282) the battle box answered by either player: the battle waiting, or the box's sector
+            if (ending) break;      // (round 654: none once the war is over)
             if (!pendingBattle) pendingBattle = a;
             if (!pendingBattle) break;
             battleSector = pendingBattle;

@@ -1,7 +1,9 @@
+#include "core/Railways.h"
 #include <cstdio>
 #include <cstdlib>
 // The war map's rules and tables (warmap/WarMapData.h, core/AStar.h), read from the original executable: checks
 // that they agree with each other, and the calendar and route search the war map uses.
+#include "core/ProcMap.h"
 #include "warmap/Generate.h"
 #include "warmap/EarthPaint.h"
 #include "warmap/RealEarth.h"
@@ -338,6 +340,79 @@ TEST("minimaps: larger ones swapped into the archive and back, byte for byte")
     }
     CHECK(fs::exists(dir / "HMIN01.SPR"));
     fs::remove_all(dir);
+}
+
+#include "core/Package.h"
+#include "core/Skirmish.h"
+// (round 649, docs/PROCEDURAL-MAPS.md phase 13) Pack for the original game with a lands=5 line: each sector's map
+// made from the seed (the sector's sub-seed, the line's generator), the original's size and ways in, and written back
+// into MAPS.WoW with its own scenery list
+TEST("package: procedural maps packed for the original game (round 649)")
+{
+    wow::landmaker::Land land = wow::landmaker::MakeLand(0x649ull, 61, 61, 0);
+    wow::landmaker::Ground ground;
+    ground.width = ground.height = 1200;
+    ground.texels.assign(size_t(1200) * 1200, 40);
+    ground.water.assign(ground.texels.size(), 0);
+    const auto cls = wow::landmaker::WriteCls(land, ground, 7, 1);
+    const auto atm = wow::landmaker::WriteAtm(land);
+    const wow::Terrain src = wow::Terrain::Load(cls, atm);
+    const uint64_t earth = 0xE649ull;
+    wow::package::Procedural p;
+    // the request: the original's size and cell, the sector's seed, the coast as the war map's, its ways in
+    wow::procmap::Request q = wow::package::ProceduralRequest(earth, 3, src, false, p);
+    CHECK_EQ(q.width, 61);
+    CHECK_EQ(q.height, 61);
+    CHECK_EQ(q.cell, int32_t(src.header[9]));
+    CHECK_EQ(q.seed, wow::package::SectorSeed(earth, 3));
+    CHECK(q.coastal);
+    CHECK_EQ(q.version, wow::procmap::Version);
+    CHECK(q.sites.empty());                                 // no AI.ojd, no sites
+    CHECK(!wow::package::ProceduralRequest(earth, 3, src, true, p).coastal);
+    CHECK(wow::package::ProceduralRequest(earth, 3, src, true, p).boatEntries.empty());
+    // mapgen= clamped to the generators there are; sectorseed= changes only its own sector's seed
+    p.version = 99;
+    CHECK_EQ(wow::package::ProceduralRequest(earth, 3, src, false, p).version, wow::procmap::Version);
+    p.version = 1;
+    CHECK_EQ(wow::package::ProceduralRequest(earth, 3, src, false, p).version, 1);
+    p.version = 0;
+    p.sectorSeeds = "3:2";
+    CHECK_EQ(wow::package::ProceduralRequest(earth, 3, src, false, p).seed, wow::skirmish::WithSubSeed(wow::package::SectorSeed(earth, 3), 2));
+    CHECK_EQ(wow::package::ProceduralRequest(earth, 4, src, false, p).seed, wow::package::SectorSeed(earth, 4));
+    // a broken AI.ojd keeps no sites and doesn't stop the pack
+    p.aiOjd = { 1, 2, 3 };
+    CHECK(wow::package::ProceduralRequest(earth, 3, src, false, p).sites.empty());
+    p.aiOjd.clear();
+    p.sectorSeeds.clear();
+    // the pack: every sector on the one map (made once, the first's), packed again; the same both times
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> entries{
+        { "LAND01.CLS", wow::ffuh::Compress(cls) }, { "LAND01.ATM", wow::ffuh::Compress(atm) }, { "OTHER.BIN", { 1, 2, 3 } } };
+    auto pack = [&] {
+        return wow::package::PackMaps(entries, earth, [](int) { return std::string("maps\\land01.cls"); },
+                                      [](int) { return false; }, {}, {}, &p);
+    };
+    const wow::package::Result a = pack(), b = pack();
+    CHECK_EQ(a.sectors, 1);
+    CHECK(a.notes.empty());
+    CHECK(a.maps == b.maps);
+    CHECK_EQ(a.scenery.size(), size_t(1));
+    CHECK(a.scenery.count(1));
+    // MAPS.WoW holds the map made from sector 1's seed
+    const wow::procmap::Made made = wow::procmap::Make(wow::package::ProceduralRequest(earth, 1, src, false, p));
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "wowtests-procpack.wow";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(a.maps.data()), std::streamsize(a.maps.size()));
+    }
+    {
+        wow::Archive arc(file);
+        CHECK(wow::ffuh::Decompress(arc.Read(0, true)) == made.cls);
+        CHECK(wow::ffuh::Decompress(arc.Read(1, true)) == made.atm);
+        CHECK(made.cls != cls);
+    }
+    fs::remove(file);
+    CHECK(a.scenery.at(1) == wow::WriteScenery(made.scenery));
 }
 
 // (round 619, core/MapRepairs.h) a map's own patches repainted in place: the texels asked for changed where they're
@@ -711,7 +786,9 @@ TEST("seed keys: every kind's keys explained; every number kept to its range")
         { "land", "multiverse", 10, 80, [](const S& s) { return s.land; } },
         { "islands", "multiverse", 0, 100, [](const S& s) { return s.islands; } },
         { "rough", "multiverse", 1, 100, [](const S& s) { return s.rough; } },
-        { "lands", "multiverse", 0, 4, [](const S& s) { return s.lands; } },   // (round 539: 3 its towns moved)
+        { "lands", "multiverse", 0, 5, [](const S& s) { return s.lands; } },   // (round 539: 3 its towns moved; round 640: 5 procedural)
+        { "landmatch", "multiverse", 0, 1, [](const S& s) { return s.landMatch; } },     // (round 640)
+        { "mapgen", "multiverse", 0, wow::procmap::Version, [](const S& s) { return s.mapGen; } },
         { "landpull", "multiverse", 0, 100, [](const S& s) { return s.landPull; } },
         { "fpower", "multiverse", 1, 100, [](const S& s) { return s.fractalPower; } },
         { "fuse", "multiverse", 0, 2, [](const S& s) { return s.fractalUse; } },
@@ -1021,6 +1098,44 @@ TEST("drawn earth: made as drawn, its numbers kept, its picture read back")
     wow::warmap::SetDrawnLoader(nullptr);
     // without its picture, an earth made as any other
     CHECK(wow::warmap::GenerateEarth(e)->count >= 2);
+}
+
+TEST("command building: the capital's form in the side's own home only (round 625)")
+{
+    namespace wm = wow::warmap;
+    // the original earth: as the game (0x43C990, 0x45F970), London's Parliament and the Martian Base in 30 and 3
+    CHECK_EQ(wm::CommandBuilding(30, true), 278);
+    CHECK_EQ(wm::CommandBuilding(3, false), 830);
+    CHECK_EQ(wm::CommandBuilding(12, true), 58);
+    CHECK_EQ(wm::CommandBuilding(30, false), 120);     // (the Martians in London build their own)
+    CHECK_EQ(wm::CommandBuilding(3, true), 58);
+    // a player's report: a sector on London's battle map that isn't the Humans' home offered only Parliament, which
+    // nothing builds; a made earth's home elsewhere, sector 30 an ordinary one borrowing London's map
+    auto g = std::make_shared<wm::Geography>(wm::OriginalGeography());
+    g->generated = true;
+    g->humanHome = 7; g->martianHome = 21;
+    g->land[7] = 30; g->land[21] = 3; g->land[12] = 30; g->land[5] = 3; g->land[30] = 14; g->land[3] = 9;
+    wm::SetGeography(g);
+    CHECK_EQ(wm::CommandBuilding(12, true), 58);       // London's map, not the home: the Command Post
+    CHECK_EQ(wm::CommandBuilding(30, true), 58);       // the number 30, not the home
+    CHECK_EQ(wm::CommandBuilding(5, false), 120);      // the Grampians' map, not the home
+    CHECK_EQ(wm::CommandBuilding(3, false), 120);
+    CHECK_EQ(wm::CommandBuilding(7, true), 278);       // the homes keep their capitals
+    CHECK_EQ(wm::CommandBuilding(21, false), 830);
+    // a Parliament put on sector 12 before round 625 (London's plan copied) still counts there; not on a sector of
+    // another map
+    CHECK(wm::IsCommandBuilding(278, 12, true) && wm::IsCommandBuilding(58, 12, true));
+    CHECK(!wm::IsCommandBuilding(278, 30, true) && wm::IsCommandBuilding(830, 5, false));
+    CHECK(!wm::IsCommandBuilding(120, 21, false) && wm::IsCommandBuilding(830, 21, false));
+    // the earth's capitals, whose loss ends the war, are its homes, not the numbers 30 and 3
+    CHECK(wm::IsHome(7) && wm::IsHome(21) && !wm::IsHome(30) && !wm::IsHome(3));
+    wm::SetGeography(nullptr);
+    CHECK(wm::IsHome(30) && wm::IsHome(3) && !wm::IsHome(12) && !wm::IsHome(0));
+    // the original earth: exactly the game's test (0x43C990), so a Communications Centre in sector 3 isn't the
+    // Martians' command building there, nor a Command Post in London the Humans'
+    CHECK(wm::IsCommandBuilding(830, 3, false) && !wm::IsCommandBuilding(120, 3, false));
+    CHECK(wm::IsCommandBuilding(278, 30, true) && !wm::IsCommandBuilding(58, 30, true));
+    CHECK(wm::IsCommandBuilding(58, 3) && wm::IsCommandBuilding(120, 30) && !wm::IsCommandBuilding(59, 12));
 }
 
 TEST("homes: each side's home put by hand, kept in the line")
@@ -1933,4 +2048,201 @@ TEST("statespace: counting the options and the playthroughs (round 568)")
     CHECK(twos);
     CHECK(po > oo + 1000000);       // the playthroughs an absurd number, both sides
     CHECK(pe > po);
+}
+
+// (round 646, docs/PROCEDURAL-MAPS.md phase 2) an earth's land cover: the same every time, the sea the sea's and the land
+// never, each kind's share of the land about what it's given, no rock or woods on a river, the fields nearer the towns
+// than the land on the whole, the rock higher
+TEST("warmap: an earth's land cover (round 646)")
+{
+    const auto g = wow::warmap::GenerateEarth(0x4F2A91C300002ull, 7);
+    const std::vector<uint8_t> a = wow::warmap::LandCover(*g), b = wow::warmap::LandCover(*g);
+    CHECK(a == b);
+    CHECK_EQ(a.size(), g->labels.size());
+    std::array<size_t, wow::warmap::CoverKinds> count{};
+    size_t land = 0;
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        CHECK((g->labels[i] == 0) == (a[i] == wow::warmap::CoverSea));
+        CHECK(a[i] < wow::warmap::CoverKinds);
+        count[a[i]]++;
+        land += g->labels[i] != 0;
+    }
+    auto share = [&](int k) { return double(count[size_t(k)]) / double(std::max<size_t>(1, land)); };
+    CHECK(share(wow::warmap::CoverRock) > 0.04 && share(wow::warmap::CoverRock) < 0.06);
+    CHECK(share(wow::warmap::CoverFields) > 0.14 && share(wow::warmap::CoverFields) < 0.18);
+    CHECK(share(wow::warmap::CoverHeath) > 0.08 && share(wow::warmap::CoverHeath) < 0.12);
+    CHECK(share(wow::warmap::CoverWoods) > 0.10 && share(wow::warmap::CoverWoods) < 0.14);
+    CHECK(share(wow::warmap::CoverGrass) > 0.3);
+    const wow::warmap::RiverLayer rivers = wow::warmap::RiverFlow(*g, wow::warmap::BattleRiverArea(*g));
+    for (size_t i = 0; i < a.size(); i++)
+        if (rivers.flow[i]) CHECK(a[i] != wow::warmap::CoverRock && a[i] != wow::warmap::CoverWoods);
+    // the fields by the towns: the mean distance to the nearest place, fields against all the land (a sample)
+    const wow::warmap::EarthTowns towns = wow::warmap::TownsOf(*g);
+    double fieldsD = 0, landD = 0, rockH = 0, landH = 0;
+    int fieldsN = 0, landN = 0, rockN = 0;
+    for (size_t i = 0; i < a.size(); i += 7)
+    {
+        if (!g->labels[i]) continue;
+        const int x = int(i % size_t(g->width)), y = int(i / size_t(g->width));
+        double d = 1e9;
+        for (const auto& p : towns.places) d = std::min(d, std::hypot(double(p.x - x), double(p.y - y)));
+        landD += d; landN++; landH += g->relief[i];
+        if (a[i] == wow::warmap::CoverFields) { fieldsD += d; fieldsN++; }
+        if (a[i] == wow::warmap::CoverRock) { rockH += g->relief[i]; rockN++; }
+    }
+    CHECK(fieldsN > 0 && rockN > 0);
+    if (fieldsN && rockN)
+    {
+        CHECK(fieldsD / fieldsN < landD / landN * 0.8);
+        CHECK(rockH / rockN > landH / landN);
+    }
+    CHECK(wow::warmap::CoverOf(*g) == a);
+}
+
+// (round 656, mapgen=12, the owner: "Carry London river on"; "just make sure things are still fairly random") the
+// earth's capital river: the main stream through the Humans' home (flow 4), one course running on to the sea, the
+// earth's other rivers as they were; carried on to every battle map whose frame it crosses, cut there as the Thames
+// (the home's base on dry land), and a map of mapgen 11 made as before
+TEST("warmap: the capital's river through the Humans' home and over its neighbours' maps (round 656)")
+{
+    for (const uint64_t seed : { 0x4F2A91C300002ull, 0x13572468ABCDull })
+    {
+        wow::warmap::EarthSettings es;
+        es.seed = seed;
+        es.sectors = 20;
+        const auto g = wow::warmap::GenerateEarth(es);
+        CHECK(g->humanHome > 0);
+        const int area = wow::warmap::BattleRiverArea(*g);
+        const wow::warmap::RiverLayer plain = wow::warmap::RiverFlow(*g, area), with = wow::warmap::RiverFlow(*g, area, nullptr, g->humanHome);
+        std::set<int> crossed;
+        size_t home = 0, four = 0;
+        for (size_t i = 0; i < with.flow.size(); i++)
+        {
+            if (with.flow[i] != 4) { CHECK_EQ(with.flow[i], plain.flow[i]); continue; }
+            four++;
+            crossed.insert(g->labels[i]);
+            home += g->labels[i] == g->humanHome;
+            // each runs on to the next of the course, or into the sea
+            const int32_t d = with.down[i];
+            CHECK(d >= 0);
+            if (d >= 0) CHECK(with.flow[size_t(d)] == 4 || g->labels[size_t(d)] == 0);
+        }
+        CHECK(home > 0);
+        CHECK(four > 40);
+        CHECK(crossed.size() >= 2);     // (the home and at least one neighbour)
+        // the battle maps: every sector it crosses has the Thames cut, the home's HQ dry
+        for (const int sector : crossed)
+        {
+            wow::procmap::Request q;
+            q.seed = 0x5EED656ull + uint64_t(sector);
+            q.width = 129;
+            q.height = 129;
+            q.coastal = true;
+            q.frame = wow::procmap::FrameOf(g->labels, g->relief, g->width, g->height, sector, 1.0);
+            wow::procmap::AddRivers(q.frame, with.flow, with.down, g->width, g->height);
+            const double cw = q.cell / 65536.0;
+            const int hx = int(64 * cw), hy = int(64 * cw);
+            if (sector == g->humanHome)
+            {
+                q.sites.push_back({ hx, hy, 278 });
+                q.keepDry.push_back({ hx, hy, 4 });
+                q.capital = 1;
+                q.capitalX = hx;
+                q.capitalY = hy;
+                q.capitalReach = int(8 * cw);
+            }
+            q.version = 12;
+            const wow::procmap::Made m = wow::procmap::Make(q);
+            CHECK(m.capitalRiver > 0);
+            if (sector == g->humanHome) CHECK(m.land.heights[size_t(64) * 129 + 64] > 0);
+            q.version = 11;
+            if (sector != g->humanHome) CHECK_EQ(wow::procmap::Make(q).capitalRiver, 0);
+        }
+    }
+}
+
+// (round 647, docs/PROCEDURAL-MAPS.md phase 2) an earth's railways: the same every time, only between neighbouring
+// sectors the seed links, every point on land, each from one sector's chief place to the other's, none at rails=0 and
+// all the neighbours at rails=100
+TEST("warmap: an earth's railways (round 647)")
+{
+    const auto g = wow::warmap::GenerateEarth(0x4F2A91C300002ull, 7);
+    const uint64_t seed = 0x4F2A91C3ull;
+    const auto a = wow::warmap::EarthRailways(*g, seed, 50), b = wow::warmap::EarthRailways(*g, seed, 50);
+    CHECK_EQ(a.size(), b.size());
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) CHECK(a[i].points == b[i].points);
+    CHECK(wow::warmap::EarthRailways(*g, seed, 0).empty());
+    const wow::warmap::EarthTowns towns = wow::warmap::TownsOf(*g);
+    auto chief = [&](int sector) {
+        const wow::warmap::EarthPlace* best = nullptr;
+        for (const auto& p : towns.places)
+            if (p.sector == sector && (!best || p.kind > best->kind)) best = &p;
+        return best;
+    };
+    auto check = [&](const std::vector<wow::warmap::EarthRailway>& rails, int percent) {
+        for (const auto& r : rails)
+        {
+            CHECK(r.a >= 1 && r.b > r.a && r.b <= g->count);
+            CHECK(g->adjacent[size_t(r.a)][size_t(r.b)]);
+            CHECK(wow::railways::Linked(seed, r.a, r.b, percent));
+            CHECK(r.points.size() >= 2);
+            for (const auto& p : r.points)
+            {
+                const int x = std::clamp(int(p[0]), 0, g->width - 1), y = std::clamp(int(p[1]), 0, g->height - 1);
+                CHECK(g->labels[size_t(y) * size_t(g->width) + size_t(x)] != 0);
+            }
+            const auto* pa = chief(r.a);
+            const auto* pb = chief(r.b);
+            CHECK(pa && pb);
+            if (pa && pb && r.points.size() >= 2)
+            {
+                CHECK(std::hypot(r.points.front()[0] - (pa->x + 0.5), r.points.front()[1] - (pa->y + 0.5)) < 1.5);
+                CHECK(std::hypot(r.points.back()[0] - (pb->x + 0.5), r.points.back()[1] - (pb->y + 0.5)) < 1.5);
+            }
+        }
+    };
+    check(a, 50);
+    const auto all = wow::warmap::EarthRailways(*g, seed, 100);
+    check(all, 100);
+    int neighbours = 0;
+    for (int s = 1; s <= g->count; s++)
+        for (int t = s + 1; t <= g->count; t++) neighbours += g->adjacent[size_t(s)][size_t(t)] && chief(s) && chief(t);
+    CHECK(int(all.size()) >= neighbours * 8 / 10);     // (a pair with only the sea between them has none)
+    CHECK(all.size() >= a.size());
+    CHECK_EQ(wow::warmap::RailwaysOf(*g, seed, 50).size(), a.size());
+}
+
+// (round 645, docs/PROCEDURAL-MAPS.md phase 2) an earth's towns and roads: the same every time, every place on dry
+// land inside its sector, about three a sector, the best of most sectors a town, every road on land from one place
+// to another, every place on a road
+TEST("warmap: an earth's towns and the roads between them (round 645)")
+{
+    const auto g = wow::warmap::GenerateEarth(0x4F2A91C300002ull, 7);
+    const wow::warmap::EarthTowns a = wow::warmap::TownsAndRoads(*g), b = wow::warmap::TownsAndRoads(*g);
+    CHECK(a.places.size() == b.places.size() && a.roads == b.roads);
+    CHECK(a.places.size() >= size_t(g->count));
+    CHECK(a.places.size() <= size_t(g->count) * 5);
+    int towns = 0;
+    std::vector<int> perSector(64, 0);
+    for (const auto& p : a.places)
+    {
+        CHECK(p.x >= 0 && p.y >= 0 && p.x < g->width && p.y < g->height);
+        CHECK_EQ(int(g->labels[size_t(p.y) * size_t(g->width) + size_t(p.x)]), p.sector);
+        towns += p.kind == 2;
+        perSector[size_t(p.sector)]++;
+    }
+    CHECK(towns >= 1);
+    for (int s = 1; s <= g->count; s++) CHECK(perSector[size_t(s)] >= 1);
+    CHECK(!a.roads.empty());
+    std::vector<uint8_t> end(g->labels.size(), 0);
+    for (const auto& road : a.roads)
+    {
+        CHECK(road.size() >= 2);
+        for (const int32_t i : road) CHECK(g->labels[size_t(i)] != 0);
+        end[size_t(road.front())] = end[size_t(road.back())] = 1;
+    }
+    for (const auto& p : a.places) CHECK(end[size_t(p.y) * size_t(g->width) + size_t(p.x)]);
+    // kept once for the earth
+    CHECK(wow::warmap::TownsOf(*g).roads == a.roads);
 }

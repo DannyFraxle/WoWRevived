@@ -8,6 +8,573 @@ documentation, the comments and what the game does stay one account. Updates bef
 lines, round by round) and FINAL.md (the work, item by item). DISCORD-DECEMBER.md gathers the lines for the December
 announcement.
 
+## WoWEngine-update-656 (round 656, v0.3.5.3D update 656)
+
+London's river carried on (the owner: "Carry London river on").
+
+- **The Humans' home river** is now one of the earth's own rivers: the main stream through the home sector, broad,
+  running down to the sea and upstream beyond the home, so it crosses the neighbouring sectors' battle maps too and
+  meets each map at its edge. The war map shows it.
+- **Still random**: its course follows each earth's own land, so every earth's runs its own way; near the home it
+  bends round the base, which stands on one bank.
+- Bridges where the roads cross it, on every map it runs through.
+- A new generator, `mapgen=12`, for new seed lines; a line with `mapgen=11` or earlier makes the same map as before.
+- Underneath: a test on two generated earths; version 12 pinned.
+
+## WoWEngine-update-655 (round 655, v0.3.5.3D update 655)
+
+Procedural battle maps are now the default (the owner: "Switch the default").
+
+- **New games** on the Skirmish menu (battles and Multiverse earths) use procedural battle maps that follow the war
+  map, with the round 654 hills, cliffs and capitals. The remixed maps and the original's are still on the menu's
+  Battle maps row.
+- **Your last choices**: if you last played with the old default (remixed maps), the menu moves you to procedural
+  once; choose remixed again and it stays.
+- **Old seeds** play exactly as before: a line with `lands=4` (or none) keeps its maps.
+- The menu's row says "procedural" rather than "procedural (experimental)".
+- Underneath: a test; the menu's kept line now always carries `mapgen=`.
+
+## WoWEngine-update-654 (round 654, v0.3.5.3D update 654)
+
+Big hills and sea cliffs on procedural battle maps (the owner: "Hills and cliffs first"), the homes shaped like London and the Grampians,
+and the game over that couldn't be dodged.
+
+- **Big hills**: two to four a map, each with a steep, shaded scarp on one side, as on the originals; the rest of
+  every hill still climbable, and every road and building site kept off the scarps.
+- **Sea cliffs**: about half of the coast rises steeply out of the open sea; the ways in and the boats' ways stay
+  open.
+- **The homes**: on a procedural map the Martians' home stands on a level plateau in three stepped rings (the
+  Grampians' circle), and a broad river winds past the Humans' home, with bridges where the roads cross (London's
+  river). On a Multiverse earth the homes take London's and the Grampians' own base plans round their capital HQs.
+  A new generator, `mapgen=11`, for new seed lines; a line with `mapgen=10` or earlier makes the same map as before.
+- **Game over can't be dodged**: in the original, a button pressed or a battle fought before the losing movie let
+  the war go on after London fell. Now the ending comes at once and nothing can be started after it.
+- **Losing the capital ends the game** (Game Options, Modern Gameplay, on by default): off, the war goes on after a
+  home falls, until a side holds nothing at all.
+- Underneath: a test for the hills, cliffs, ring and river; version 11 pinned; nothing yet tried in the game.
+
+## WoWEngine-update-653 (round 653, v0.3.5.3D update 653)
+
+Procedural battle maps made tidier and calmer (the owner: "Improve maps more"). A new generator, `mapgen=10`, for new
+seed lines; a line with `mapgen=9` or earlier makes the same map as before.
+
+- **No specks**: rock under 8 cells, brown or meadow under 16 and fields under 150 become the ground round them, and
+  small holes of grass inside fields become fields, so the fields gather into larger farmlands and the rock into
+  outcrops, as on the originals.
+- **Smoother land**: the hills rounder and the low ground flatter, so there's level ground between the hills rather
+  than ripples everywhere (16% of the land level, from 11%; the originals 30%).
+- **Rivers bend**: a map's own rivers meander more, and the war map's rivers wander further across the battle map
+  (but meet the next map at its edge as before).
+- Measured: five earths x 30 sectors, every measure but the build sites within the 30 originals' range; the match
+  with the war map as before (land 88.7-92.4%, coast 26.7-35.1 px, relief 0.72-0.83); the arena over 36 seeds: 13 battles decided against 17 on the originals, the same result on 30 seeds (25 with mapgen=9) and the same side ahead on 35 (33).
+- Underneath: a test; version 10 pinned.
+
+## WoWEngine-update-652 (round 652, v0.3.5.3D update 652)
+
+Procedural battle maps made to look more like the originals before they become the default (the owner: "Improve maps
+first"). A new generator, `mapgen=9`, for new seed lines; a line with `mapgen=8` or earlier makes the same map as
+before.
+
+- **Fields**: larger (14-22 by 10-16 cells), each mostly one colour of its own, so they read as a patchwork of
+  fields as on the originals rather than a speckle; the ground's look is picked among the originals that have one
+  for fields.
+- **Broader patches**: the light and dark grass, meadow, brown and heath in patches about two and a half times as
+  broad, and the war map's land cover followed as the commonest kind round each cell, so the ground isn't mottled
+  (neighbouring cells change kind 7-13 times in 100, the originals 2-10, before 15-20).
+- **Crags**: where the war map shows rock, the land rises in ridges up to 80 high, as the originals' rock stands on
+  steep ridges, instead of rock painted on flat ground.
+- **Necks to the ways in from the sea**: they wind, wider and narrower along their way, and the headland at the end
+  is ragged, not a straight causeway with a round pad.
+- Measured: five earths x 30 sectors, every measure but the build sites within the 30 originals' range; the map's
+  coast 27-34 war map pixels from the war map's (27-59 before); the arena over 36 seeds: 14 battles decided against 17 on the originals (as in round 651), the same result on 25 seeds (29 before) and the same side ahead on 33 (34).
+- A pack for WoW.exe from the same line is smaller (MAPS.WoW 119 MB from 146 MB): the fields' colours share their
+  patches.
+- Underneath: `procmap::PainterFor` takes a field colour per cell; a test.
+
+## WoWEngine-update-651 (round 651, v0.3.5.3D update 651)
+
+Phase 16 prepared: procedural battle maps measured for making them the default (the owner: "Prepare phase 16").
+The default isn't switched: that's the owner's decision once the measures are seen.
+
+- **The match measure**: `wowdump --mapgen-check` now also says how well each procedural map follows its war map
+  ("match08    land 90.9%, coast 21.27 px, relief 0.80, rivers 7 of 7, roads 12 of 12") and all of them together
+  (`match~`): the land and sea pixel by pixel, the coastlines' distance, the hills' agreement, the rivers and roads
+  leaving the sector met on the battle map's edge. Five earths: 88-92% of the land agrees, relief 0.69-0.81, 87% of
+  the rivers and all but 3 of 1,711 roads met.
+- **The survey on five earths**: every measure but the build sites within the 30 originals' range on all 150 maps.
+- **The arena** over 36 seeds on procedural and original maps: 14 battles decided against 17, the same result on 29.
+  The arena's table now counts a battle that ended with a side down to three units or fewer (it had missed them).
+- **A gallery** of a dozen sectors, the original beside the procedural map, for the owner's eye.
+- For developers: `WOWENGINE_MAPGEN_OUT=<folder>` writes each procedural map the game makes (`mvNN.cls/.atm/.nsb`)
+  to that folder, to look at it with the tools.
+- Underneath: `procmap::MatchFrame` / `MatchMeasure`; a test.
+
+## WoWEngine-update-650 (round 650, v0.3.5.3D update 650)
+
+Phase 14: battle maps made faster (the owner: "Start phase 14").
+
+- **Battle maps painted on all the cores**: painting a map's ground was 93% of the time it took to make; each row of
+  it is now painted on a thread of its own. The maps are byte for byte the same as before (every sector of an earth
+  and the pack for WoW.exe compared). Release build, four cores: the largest procedural map 0.72 s (was 2.3 s), a
+  whole earth's 30 maps 22 s (was 46 s), the pack for the original game 20 s. The remixed maps (lands 1-4) are made
+  the same way and are faster too.
+- **How long it took** is in the log for each procedural map, stage by stage ("sector 8's map made in 410 ms
+  (heights 12, ..., painted 360)"); `wowdump --mapgen-earth` prints it too (`WOWENGINE_TIMINGS=1` the stages).
+- Nothing else changed: the map is made behind the Briefing as before, the earth's rivers, towns, cover and
+  railways are worked out once an earth, and no disk cache was needed.
+- Underneath: `landmaker::SetWriteThreads`, `procmap::Made::timings` / `totalMs`; a test.
+
+## WoWEngine-update-649 (round 649, v0.3.5.3D update 649)
+
+Phase 13 finished: procedural battle maps packed for the original game (the owner: "Finish phase 13").
+
+- **Pack for the original game** (the earth editor) with Battle maps: procedural (`lands=5`) now makes each of the 30
+  sectors' battle maps from the seed line, as WoW Engine does: the line's generator (`mapgen=`) and remade sectors
+  (`sectorseed=`), the original sector's size, its ways in kept dry and joined by roads, the computer player's base
+  sites (from the game's AI.ojd) kept level and clear. Each sector gets its own scenery (`DAT\N.nsb`) and both sides'
+  mini-maps. Other lines pack the remixed maps as before.
+- `wowdump --package "<a lands=5 line>" <game> <out>` does the same from the command line. A full pack: 30 maps in
+  about two and a half minutes, MAPS.WoW 146 MB (the original's 116 MB, the remixed pack's 137 MB), nothing past
+  the original's limits.
+- Dump earth as a mod already carries the procedural maps in its seed line (`lands=5`, `mapgen=`, `sectorseed=`).
+- Underneath: `package::Procedural`, `package::ProceduralRequest`, `PackMaps`' new last argument; a test.
+
+## WoWEngine-update-648 (round 648, v0.3.5.3D update 648)
+
+Phase 13 begun: make one sector's procedural battle map again (the owner: "Start phase 13").
+
+- **Make this sector again**: on the Skirmish menus' earth (a Multiverse earth with Battle maps: procedural), Alt and
+  the mouse wheel over a sector gives that sector another battle map; the sector shows its number (#1, #2 ...), and
+  rolling back to none gives it its own again. The earth stays as it is (its coast, rivers, roads, towns, land cover
+  and railways), and so does every other sector; only that sector's hills, fields, woods and the towns' streets are
+  made again. A double click on the sector opens the new map in the battle map editor, as before.
+- Kept in the seed line as `sectorseed=8:1,...` (sector:sub-seed, 1-999), so the game, its saves, replays and a network
+  match all make the same map. Lines without it play as before.
+- The battle map editor on procedural maps: its ground edits (`<save>.groundNN`) and placed scenery
+  (`<save>.sceneryNN`) are kept as on any map (checked; nothing changed).
+- Underneath: `skirmish::Settings::sectorSeeds`, `ParseSectorSeeds` / `SectorSeedsText` / `SectorSubSeed` /
+  `WithSubSeed`; `MapPreviewMenu::CmdSectorSeed`; `wowdump --mapgen-earth` takes `WOWENGINE_SECTORSEED=8:1`; a test.
+
+## WoWEngine-update-647 (round 647, v0.3.5.3D update 647)
+
+The war map's railways are the battle maps' railways, and nothing is built on a railway any more (phase 2; the owner:
+"not bad at all, I found a building on the railway so that is something to watch for but yes continue!").
+
+- **No buildings on the railways** (every kind of battle map): a Multiverse earth with railways (`rails=`) lays them
+  over the battle map, and on the original and remixed maps (Battle maps 1-4) the map's own buildings stayed where
+  they were, so a house could stand on the track. Now, as the map loads, any building within three cells of the bed
+  and any tree within a cell and a half are taken away (the log says how many). Saves and replays are unchanged.
+- **Railways on the earth** (`mapgen=8`, the new default, with Battle maps: procedural, Match the war map on and
+  `rails=` above 0): the earth lays each railway itself, between the chief towns of two neighbouring sectors (the
+  pairs `rails=` picks, as before), over the land the easy way: along the valleys and the roads, round the hills, a
+  river crossed only where it must be, never across the sea; where two lines meet they share the track. The war map
+  draws them (Layered war map 2) as a dashed dark line, and each battle map lays the same line through it, so a
+  railway leaves one map where it enters the next.
+- The war map's towns and land cover now show on those earths whatever the Rivers setting.
+- Measured (`wowdump --mapgen-check`, 12 sectors): unchanged without railways (122 of 132 in range).
+- Lines written before keep their map (`mapgen=1`-`7`; with `mapgen=7` the railways are planned on the battle map as
+  before).
+- Underneath: `railways::ClearOfLines` (BattleMap::LoadScenery); `warmap::EarthRailways` / `RailwaysOf`,
+  `ReliefLook::railPercent` / `railSeed`; `procmap::AddRails` (`Frame::rails`) and `FrameRailsWorld`;
+  `BattleMap::Setup::madeRailLines`; `--mapgen-earth` writes each map's railways (sNN-rails.txt, with
+  WOWENGINE_RAILS=N set); `--earth-picture` paints them; two tests.
+
+## WoWEngine-update-646 (round 646, v0.3.5.3D update 646)
+
+The war map's land cover is the battle maps' ground (phase 2; the owner: "Continue phase 2").
+
+- **Land cover on the earth** (`mapgen=7`, the new default, with Match the war map on): each earth gets its own
+  fields, heath, rock, woods and meadow. Rock lies on the highest and steepest ground (about 5% of the land), fields
+  round the towns and along the roads on the low, gentle ground (16%), heath on the high ground left (10%), woods in
+  patches (12%), meadow on low ground by water, grass the rest; the shares are set by rank, so a low earth and a high
+  one both have them.
+- **The battle maps follow it**: a procedural battle map lays fields in blocks where the earth has fields (one block
+  in ten left as pasture), crags and sheer rock where it's rock, heath (ploughland and bare ground) where it's heath,
+  meadow where it's meadow, and its woods where the earth's woods are (a few copses elsewhere), the edges between
+  them curved rather than in the war map's squares. Neighbouring maps agree at their border.
+- **The war map shows it** (Layered war map 2): fields a little lighter, woods and heath darker, rock paler, in the
+  side's own colours.
+- Measured against the originals (`wowdump --mapgen-check`, 12 sectors): every ground and woods measure within their
+  range; rock now varies from map to map (0.1-8%) as the originals' does (0-22%).
+- Lines written before keep their map (`mapgen=1`-`6`).
+- Underneath: `warmap::LandCover` / `CoverOf`, `warmap::CoverKind`, `ReliefLook::cover`; `procmap::AddCover`,
+  `Frame::cover`; `--mapgen-earth` writes each map's cover (sNN-cover.ppm) and trees (sNN-trees.txt);
+  `--earth-picture` paints a procedural line's rivers, towns and cover; two tests.
+
+## WoWEngine-update-645 (round 645, v0.3.5.3D update 645)
+
+The war map's towns and roads are the battle maps' towns and roads (phase 2; the owner: "excellent work, repo updated, continue").
+
+- **Towns and roads on the earth** (`mapgen=6`, the new default, with Match the war map on): each earth gets its own
+  places, about three a sector on its flattest dry land (a river near is liked, the shore and the sector's borders
+  aren't), the best of each sector a town where the sector is big enough and the rest villages and farms; each
+  sector's places are joined by roads, and every two sectors that share a border by their nearest places, each road
+  the cheapest way round the hills, crossing rivers only where it must and never following the shore.
+- **The battle maps lay them**: a procedural battle map lays the earth's roads under it along their course (about two
+  cells wide; a bridge or a ford where one crosses a river) and its settlements at the earth's places (within ten
+  cells, on the flattest dry ground there), so the road that leaves one sector's map comes into its neighbour's, and
+  the ways in and the bases are joined to that network. No towns or roads of a map's own any more.
+- **The war map draws them** (painted from its relief, Layered war map 2): its roads a shade darker than the land, its
+  towns and villages dots of its darkest colour.
+- Measured against the originals (`wowdump --mapgen-check`, 12 sectors): every ground and woods measure within their
+  range; roads 4.6% of the map (the originals 3.8% on average, up to 8.6%).
+- Lines written before keep their map (`mapgen=1`-`5`); a game on such an earth starts about two seconds later (the
+  roads are worked out once).
+- Underneath: `warmap::TownsAndRoads` / `TownsOf`, `ReliefLook::towns`; `procmap::AddTowns`, `Frame::places`,
+  `Frame::roads`; the frame pictures of `--mapgen-earth` show the roads and places; two tests.
+
+## WoWEngine-update-644 (round 644, v0.3.5.3D update 644)
+
+The war map's rivers are the battle maps' rivers (phase 2 begun; the owner: "yes move on to the procedural work next finish it up").
+
+- **One set of rivers for both views** (`mapgen=5`, the new default, with Match the war map on): the earth's rivers
+  are worked out once from its hills (every hollow filled so each runs to the sea, as round 525's rivers on the war
+  map are) and each procedural battle map carves the ones under it, along the same course, wider downstream,
+  wandering a little, in a gentle valley rather than a cut. A map has no rivers of its own any more, so two
+  neighbours' maps have the same river where it crosses their border, and a river on the war map is on the battle
+  map. A battle map has a river or two (a river needs a sixth of a sector's land draining through it on the average,
+  whatever the earth's size).
+- **The war map shows them**: on such an earth the war map draws those rivers unless `[Modern] "Rivers on made
+  earths"` asks for others (the setting's 0 now means "the battle maps' rivers" there).
+- Measured against the originals (`wowdump --mapgen-check`, two earths of 12 and 20 sectors): every ground and woods
+  measure within the originals' range, as with `mapgen=4`.
+- Lines written before keep their map (`mapgen=1`-`4`); without Match the war map, nothing changes.
+- Underneath: `warmap::RiverFlow` (the drainage and each pixel's way down), `BroadRelief`, `BattleRiverArea`;
+  `procmap::AddRivers`, `Frame::river`; `--mapgen-earth`'s frame pictures show the rivers; a test that the earth's
+  river is carried onto the map and nowhere else.
+
+## WoWEngine-update-643 (round 643, v0.3.5.3D update 643)
+
+The procedural maps measured against the originals, kept the same on every machine, and their bases' ground kept
+clear (the owner: "yes move on to the procedural work next finish it up").
+
+- **Measured against the originals** (phase 1): `wowdump --mapgen-check <game> <earth seed> <sectors>` measures the
+  30 original maps (water, grass, fields, rock, roads, shore, trees and buildings to the dry land, how much of the
+  dry land is one piece, the slope, and how many of the computer player's build sites its buildings fit on), then an
+  earth's procedural maps, marking each measure outside the originals' range, and prints both sets' averages. Three
+  earths of 12-16 sectors: every ground and woods measure within the originals' range.
+- **Bases' ground** (`mapgen=4`, the new default): no road or town paving is laid across a computer player's build
+  site (the game won't build on road), so roads end beside a base. The sites a building fits on: 97% on made maps
+  against 77% on the originals (the rest are at a map's edge or in the war map's sea, where the game already moves
+  them).
+- **Woods as dense as the originals'**: as many tree circles as the originals have for the dry land (13.8 to 1,000
+  dry cells), so a small map isn't crowded and a large one isn't bare (before: about 480 whatever the size).
+- **The same map on every machine** (phase 15): each generator's maps (1-4) are pinned whole in the tests (heights,
+  classes, painted ground, scenery), which the Windows, macOS and Linux builds all run; a network battle's check
+  takes in the land it began on, so two machines that somehow made different maps are told at once (out of step)
+  rather than drifting apart later. Replays and records are unchanged.
+- In the arena (the computer on both sides, six seeds), `mapgen=4` maps decide four battles as `mapgen=3` did three;
+  the two left undecided are undecided on the original maps too.
+- Lines written before keep their map (`mapgen=1`-`3`).
+- Underneath: `procmap::MeasureMap`, `LandOf`, `Request::sites`; `BattleMap::LandHash`; `--mapgen-check` (and
+  `WOWENGINE_MAPGEN_OUT` for its maps' files); a test pinning each generator and checking a site's ground.
+
+## WoWEngine-update-642 (round 642, v0.3.5.3D update 642)
+
+The rest of the settlements phase, one by one (the owner: "work through each one bye one until done", after round 641 named the causeway, railways,
+walls and fences, and docks).
+
+- **Ways in no longer stranded** (`mapgen=3`, the new default for procedural maps): a way in or a base site the sea
+  or a lake would cut off is drawn on a headland of the coast, and if still apart it is joined to the main land by
+  a neck of land nine vertices wide, before anything else is laid. Round 641's arena found a Martian machine stuck
+  for good on the thin causeway such a place used to get (sector 4, seed 4F2A-91C3-0001-2); on the same seed now
+  every way in and site stands on the main land and every unit there finds its route.
+- **Railways on procedural maps**: on a Multiverse earth with railways (`rails=`), the battle map is made knowing
+  where its railways will run (the same plan the battle map lays them by), so no house, farm or wood stands on the
+  track's bed, and where a line crosses water there is a Railway bridge from bank to bank (up to 16 cells), or an
+  embankment where the water is wider or runs to the map's edge. Bridges span all the water under the track, not
+  only its middle.
+- **Docks**: a coastal town (and half the coastal villages) has docks on the sea nearest it (water joined to the
+  map's edge, never a lake or a pond), one set to a stretch of shore:
+  two or three cranes on a paved quay about three cells in from the water's edge and 2.9 apart, a dockyard behind
+  them joined to the streets, and the docks' sound, as the original maps measure.
+- **Walls and fences** are not added: the original maps have none as scenery (their fences and walls are the
+  players' own defences, built in play), so nothing of that kind is placed by the generator.
+- Lines written before keep their map: `mapgen=2` makes round 641's map byte for byte (checked against round 641's
+  own build on ten maps), `mapgen=1` round 640's.
+- Underneath: `procmap::Version` 3; `Request::rails`; `Made` counts necks, railway bridges, embankments and docks
+  and lists the docks' places (all logged); `railways::PlanFromPlaces`, shared by `BattleMap::LayMadeRails` and the
+  front end; `wowdump --mapgen-buildings` gains a water column, `--mapgen-make` railways (`WOWENGINE_MAPGEN_RAILS`)
+  and a `-rails.txt`; a `mapgen=3` test; the made map's seed in the log line.
+
+## WoWEngine-update-641 (round 641, v0.3.5.3D update 641)
+
+Procedural villages, towns, landmarks and bridges (the owner: "keep going with the next phases, villages and roads,
+buildings could all be procedurally done rather than copied from the originals").
+
+- **Procedural battle maps now have settlements** (`lands=5`, generator `mapgen=2`): farms, villages and sometimes
+  a town, laid out by rules from the seed, nothing copied from the original maps' towns. A town has a grid of
+  streets lined with terraces, houses and shops (each shop in its look for the street's way), a cotton factory with
+  its chimney, a church, pubs and a school, its lots paved and its streets lit by lamps about six cells apart. A
+  village has a street or two of cottages and timber houses with a pub, a chapel or church, a hall and a shop; a
+  farm a farmhouse and a barn by a lane. The buildings stand beside the streets, spaced as the originals', on
+  levelled ground, clear of trees, fields and rock, and never by the ways in or the bases' build sites.
+- **Landmarks**, each by chance: a lighthouse on the coast, a water mill by a river, a windmill on a hill, a stone
+  circle with standing stones, and a manor, an abbey or a castle.
+- **Bridges**: where a road crosses a river or a lake's neck, a Country bridge (a City bridge in a town) from bank to
+  bank; a ford only where the crossing is too long or too tangled for one.
+- Lines written before keep their map: `mapgen=1` makes round 640's land without the settlements; new lines write
+  `mapgen=2`.
+- Underneath: `procmap::Make`'s phase 8 (`core/ProcMap.cpp`); `Request::version`; `Made` counts settlements,
+  buildings, lamps and bridges and lists the settlements' middles (the log prints them); `wowdump --mapgen-buildings`
+  measures every building type's footprint and how the originals stand it (docs/PROCEDURAL-MAPS.md 4b);
+  `--mapgen-make` writes `<out>-buildings.txt`; a new test checks `mapgen=2`'s buildings and bridges.
+
+## WoWEngine-update-640 (round 640, v0.3.5.3D update 640)
+
+The procedural battle maps' first playable pass (the owner: "lay out a long task list and work through as many phases as you can").
+
+- **Battle maps: procedural (experimental)**, `lands=5`: a Multiverse earth's battle maps made wholly from the seed:
+  hills, coast and lakes, rivers, fields, rock, roads between the ways in and the bases, woods, painted with the
+  original maps' own ground looks and given a mini-map of their own. Nothing of the original sector's map is kept
+  but its size and its bases' build sites. Chosen on the earth editor's Battle maps row (it now runs on to
+  "procedural (experimental)"), on the demo battles' page, or as `lands=5` in a seed line (`kind=battle` too).
+- **Match the war map** (`landmatch=1`, the default with procedural maps): the battle map's coast, sea and hills are
+  the war map's own under the sector, and units come in on the edge facing the sector they came from (a neighbour to
+  the north of it on the war map: the north edge). `landmatch=0` makes the map from the seed alone.
+- `mapgen=1` is written with every `lands=5` line: the generator's version, so improving it later can keep a saved
+  game's map as it was.
+- The menus' default stays the remixed maps (`lands=4`) until the plan's last phase; lines without `lands=5` play as
+  before.
+- Underneath: `core/ProcMap` (the generator, its frame on the war map, its ways in, painter and mini-map),
+  `src/core/ProcLooks.inc` (the 30 original maps' looks per ground class, measured by `wowdump --mapgen-survey`), and
+  `wowdump --mapgen-paint`, `--mapgen-make` and `--mapgen-earth` to look at maps without playing. Progress against
+  the plan is docs/PROCEDURAL-MAPS.md section 4a.
+
+## WoWEngine-update-639 (round 639, v0.3.5.3D update 639)
+
+A plan, no change to the game (the owner: "lay out a long and detailed plan to making accurate battlemap procedural
+generation ... procedural would be default").
+
+- **docs/PROCEDURAL-MAPS.md**: how Multiverse battle maps become fully procedural, made from the same earth layers as
+  the war map so the two match. Today's remixed maps stay as a choice. Seventeen phases (0-16), with the settings,
+  the files, the measures each phase is checked by, and the order.
+
+## WoWEngine-update-638 (round 638, v0.3.5.3D update 638)
+
+A player's report (Darth1138: "When I place standard buildings down, they are shown as properly unbuilt, with only the base of the building there. However, with defences, they are shown as completely built, just unable to fire until they are 'built' by the digging mechanism/sappers lorry"; the owner: "Which I believe is the case as I encountered a turret spawning complete and still able to face enemies but unable to shoot.").
+
+- **A defence under construction shows only its base.** The engine had taken away an unfinished emplacement's guns
+  (as the original does) but left its turret, which was drawn whole and turned toward the enemy without firing. As in
+  the original (0x48F7C0: no children until it's built), an unfinished defence now has no turret, guns or other
+  parts, only its base, until its construction finishes; the next battle then has it whole and firing. The log
+  names each one ("Battle: emplacement type N under construction (P%): its base only, no turret or guns").
+
+## WoWEngine-update-637 (round 637, v0.3.5.3D update 637)
+
+Two players' reports (Darth1138: "Okay, now the opposite problem has happened with this new update. Whenever I take a enemy sector, it reports that the 'enemy' attack has been repelled. It does correctly state when a controlled sector has been lost"; bowenwxm: "My games don't appear to be saving, just put an hour into my first "proper" playthrough and come back to it and it's not in my saves folder or available in the menu.").
+
+- **Taking a sector says "Attack successful" again.** Round 618 hands a sector to the winner as soon as the battle
+  map decides it (so constructors can build at once), and round 626's voice read who held the sector after that
+  hand-over, so a won attack sounded like a defence held ("Invaders repelled"). The war map now keeps who held the
+  sector as the battle began. All four results are as in the original: Attack successful, Attack failed, Invaders
+  repelled, Sector lost. The log says which was given, and why.
+- **Closing the window saves the campaign.** The game saved on Quit, on going back to the main menu, on starting a
+  campaign and on the way back from every battle (as the original does), but closing the window (its close button,
+  Alt+F4) left without saving, losing the time since the last battle. It now saves as Quit does (not mid-battle,
+  where the save made on the way in stands).
+- **A save that can't be written says so on the war map**, with the folder (for example a game installed where
+  Windows won't let it write, such as Program Files). It had only been in the log.
+
+## WoWEngine-update-636 (round 636, v0.3.5.3D update 636)
+
+Ready for v0.3.5 (the owner: "can you update release notes md accordingly for the next release, version numbers and all, look around and do one last tidy up as well for any documentation that might still be on the previous version number etc").
+
+- **The release notes for v0.3.5** (docs/RELEASE-NOTES.md, the text of the GitHub release and the Discord post): what's
+  new since v0.3.4, from updates 605 to 635.
+- **The release steps** (docs/RELEASE-STEPS.md) for v0.3.5: the tag, the zips' names, the 232 unit tests, the launcher's
+  "Patch notes (v0.3.5 update 636)", and after it's out the version goes to 0.3.6.
+- Docs still on an older version brought up to date: WoWEngine/README.md's version line, PLAN.md's version history,
+  the manifest examples in HOOKS.md and STATESPACE.md, and the release zips' names in TESTING.md. Historic entries
+  (the patch notes, DECISIONS, FINAL, the v0.3.3 trailer, the v0.3.4 plan) keep the versions they were written for.
+
+## WoWEngine-update-635 (round 635, v0.3.5.3D update 635)
+
+A message box coming up lets go of the mouse (the owner: "while I was moving the warmaps minimap around a notification popped about a battle and I got stuck between a notification and moving around on the minimap, the notification should take priority and the moving around on the minimap be released").
+
+- **A war map message that comes up while you drag the mini-map lets the drag go.** The box took the mouse button's
+  release, so the drag never ended: with the button up, the map went on following the mouse until the next click.
+  Now a box, a question or an information page coming up lets go of whatever the button was holding (the mini-map,
+  the speed slider, the Research button, a counter pressed, a selection band, the editor's carried counters), and
+  nothing under the box follows the mouse while it's up. The speed slider is let go without starting the clock (the
+  box has just stopped it).
+- The same on the battle map: the box at a battle's end lets go of a minimap drag or a selection box under way.
+
+## WoWEngine-update-634 (round 634, v0.3.5.3D update 634)
+
+Auto Resolve weighs each side's strength (the owner: "did we also look at the auto resolve, apparently 2 ironclads in human vs human lost against a truck which shouldnt happen, how does auto resolve in battles work out strength etc").
+
+- **Auto Resolve Battle goes to the stronger side.** It had counted each side's battle units, so a group of five
+  lorries beat two ironclads (one battle unit each). It now uses the original game's own measure of strength, the one
+  its war map AI weighs attacks with: each object's battle units left times its type's weight in AI.ojd (an ironclad
+  187 to 333, a construction vehicle 25 to 35, a factory or resource building 0, defences 60 to 180), summed over each
+  side's units and constructions in the sector. Losses in the battle before it's resolved count, as the units lost
+  are gone. A tie goes to the side holding the sector, as before.
+- The same rule settles a battle the war map settles without a battle map. The log says each side's strength.
+- **The large battle map (M) has its dots in the right places again.** The units' and buildings' dots were bunched
+  towards the top left (the owner: "when I press M and it brings up the larger minimap, the red and yellow dots that represent the units and buildings are in the top left of the screen but before they were in the centre of the map"): each dot's place is kept in a byte, as the original's is, and the large map's
+  places past 255 wrapped round. They're now kept in the minimap picture's own pixels and scaled as the large map
+  draws them.
+
+## WoWEngine-update-633 (round 633, v0.3.5.3D update 633)
+
+Every key can be moved (the owner: "everything should always be rebindable because of accessibility generally").
+
+- **Every key**: new pages on the Keys menu, one row for each key the game reads: Escape, Return, Space, Tab,
+  Backspace, Delete, Insert, Home, End, Page Up/Down, the arrows, both Ctrls, Shifts and Alts, Pause, F1 to F12, the
+  digits and letters, and = - [ ] , . / ; ' ` \ with Keypad +, - and Enter. A key, mouse button or game pad button set
+  on a row acts as that key everywhere: the maps, the menus, every editor, walk about. The key it stands for does
+  nothing unless it's set on another row, so two keys can be swapped.
+- **Modifiers move too**: a key set as Ctrl, Shift or Alt holds it while held (Ctrl and a digit, Shift to add to a
+  selection, the drawing's Ctrl+Z), and a Ctrl, Shift or Alt key set as something else stops being one.
+- **Left click and Right click** rows: a key or button set there clicks where the pointer is.
+- The pages for each screen's actions stay as they were, applied after Every key. Held keys (walk about's walking)
+  now follow both, and a game pad's or mouse's button held counts as held.
+- The Keys menu's last page says what moves where; nothing is fixed any more. Escape while a row waits for its key
+  still keeps the old one (the real Escape key, whatever Every key says).
+
+## WoWEngine-update-632 (round 632, v0.3.5.3D update 632)
+
+The rest of the keys on the Keys pages (the owner: "in the long run every key should be rebindable").
+
+- **Walk about's keys can be changed**: a new group of pages, "Walk about's keys", 27 rows: walking (W, S, A, D and the
+  arrows), turning round from above (Q, E, comma, full stop), rising and sinking (Page Up, Page Down), looking up and
+  down (= and -), Home and End, and V, P, C, L, R, O, Space, H and G. A held key moves while it's held as before,
+  whatever key it is (a mouse's middle or side button too). Shift and Ctrl keep their parts.
+- **The battle map's F8 (walk about), F9 (hide the HUD) and X (a station's other side)** are on the battle map's pages;
+  the battle map editor's **Delete** (take the selected units off) and **Insert** (move the selected vehicles to the
+  mouse) on its pages.
+- **The earth drawing's keys** have a group of their own, "The earth drawing's keys", 17 rows (B, F, [ and ], V, T,
+  Home, W, N, = and -, the arrows, Return and Tab). Ctrl+Z and Ctrl+Y stay as they are.
+- The keys that still don't move are listed on the last page: Ctrl and a digit for a battle's groups, Escape (the maps'
+  menus, and out of walk about), and the drawing's Ctrl+Z / Ctrl+Y.
+
+## WoWEngine-update-631 (round 631, v0.3.5.3D update 631)
+
+The war map's zoom (the owner: "5 worthwhile adding a zoom there as well") and its clock checked against the
+original (the owner: "could you check the time as the user says they think it might run slower or different to the
+original").
+
+- **The war map's clock runs at the original's speeds.** The original's speeds are 0, 1, 2, 3, 4, 6, 8, 10, 12, 14
+  and 16 game hours a second; the engine had 0 to 10, so speeds 5 to 10 were slower, and the top one (the 0 key)
+  gave 10 hours a second where the game gives 16. It also follows [Main] "Game Frequency" as the game does. Network
+  games at a constant speed ([Multiplayer] "Constant speed", 5 by default) now run at that slider step's real speed
+  (6 hours a second for 5).
+- **War map zoom**: + and - or the mouse wheel, Z back to the game's own view, from twice as close to twice as far
+  and never past the map's edge. The panels stay as they are; the mini-map's box shows the zoomed view. [Modern]
+  "War map zoom" (on); the keys can be changed on the Keys pages ("War map zoom in", "out", "reset"). The editor's
+  + and - on picked units still size their groups.
+- The speed keys 1-9 and 0 checked: each can be changed on the Keys pages, and a key given another action's place no
+  longer does its old one.
+
+## WoWEngine-update-630 (round 630, v0.3.5.3D update 630)
+
+The electric fence's wires at wiring (the owner: "we will also need to do the hiding of the wires after all of this").
+
+- **A Martian electric fence laid with no Power Plant** shows no wires at first, as in the original: the post's lines
+  are made and hidden at once (0x48C36B), and come back for a moment at the post's first update before the fence dies.
+  Draw only; replays and their records are unchanged.
+
+## WoWEngine-update-629 (round 629, v0.3.5.3D update 629)
+
+Options from another player's notes (the owner: "3 are worthwhile additional options", "in the long run every key
+should be rebindable", "perhaps we add and expose an Original Options under Modern Gameplay that reveals some of the
+useful original registry settings that are now .ini settings").
+
+- **Lock the mouse** (Display Settings, under Scroll Speed): the pointer stays inside the game's window, on the maps
+  only or always, so the screen's edge scrolls the map in a window or with a second screen. Off by default.
+- **Smooth key scrolling** (the same place): a scroll key held glides the war map or battle map, speeding up to the
+  Scroll Speed (twice with Ctrl) and easing to a stop when let go. Off by default; off, each press jumps as before.
+  Not while walking about.
+- **The war map's clock speeds can be rebound**: ten new rows on the Keys pages, "Clock speed 1" to "Clock speed 10".
+- **Original Options** (a button on Modern Gameplay): the no-build border at a battle map's edge, the steepest
+  ground to build on, units and boats in a sector, how far units see, the right button's quick cancel and the
+  edge-scroll border, each a slider, with a button back to the original's values. The rules' rows are hidden in a
+  network game.
+- Underneath: [Modern] "Lock mouse" (0-2) and "Smooth key scrolling" (FrontEnd::MouseLockWanted, SDL_SetWindowMouseGrab
+  in main.cpp; FrontEnd::SmoothScrollKey / GlideUpdate, Screen::ScrollBy on WarMap and BattleMap); [Keys] "War map
+  speed 1" to "10" (KeyAction gains an arg for the row's number); FrontEnd::OriginalOptionsMenu / ApplyOriginalOptions
+  (the war map's sector limits and quick cancel, and Screen::scrollBorder, taken at once; the battle's at its start);
+  EngineText 2615-2639. No [Main], [Tweak] or [Debug] rows were added; the Original Options rows change existing ones.
+
+## WoWEngine-update-628 (round 628, v0.3.5.3D update 628)
+
+Another player's notes, checked one by one against the original (the owner: "2 needs fixing", "7 fixing this is
+also worthwhile", "8 that definitely needs fixing then", "1 retreat is done via the arrows around the battlemap when
+in a battle").
+
+- **The Martian Power Plant now powers the electric fences.** In the original the plant's only job is that: each
+  electric fence post (the Martian fences) flickers a wire every second or two, and when it finds no finished
+  Power Plant on the map its wires go dead, so the fence stops shocking and can be driven through. The engine had
+  them live for ever.
+- **Units sent across the map arrive where they were going.** A vehicle still driving when the battle ended
+  (or when you left the sector) is placed at its route's end on the next visit, as in the original, rather than
+  where it stopped. Kept for the session and for network games.
+- **Retreat works like the original.** Pulling a group out through a retreat arrow now moves its counter to the
+  sector the arrow leads to (yours on a war map route; the computer's straight there), including when one side has
+  no one left. The Retreat item on the right-click menu only shows while both sides are on the map, and the
+  arrows have their tooltip back: "Retreat to" and the sector's name.
+- **The resource bars on the war map (F3-F5 view) can be clicked** to show that resource, and the ones not shown
+  are drawn at half strength, as in the original.
+- **The battle map follows [Screen] "Scroll Speed"** for edge scrolling; it had used a fixed speed.
+- Underneath: Fences.cpp PostPowerTick / PowerPlants (0x48C650 with the plant count dword_59E174, the game's
+  random stream); BattleGroup.goals and WarMap::SetUnitGoal (0x490F10 / 0x4222C0); WarMap::RetreatsGo (0x4217E0);
+  WarMap::ResourceBarAt and barHeld (0x8113 / 0x41CBA8, the 50% blend from 0x426A67); BattleMap TipOwner 20000+
+  (0x487580). The original takes the fences' timers from the game's random stream (0x4025F0), so battles with
+  Martian electric fences play differently from before: tests/records' demo-taken and auto-resolve records have
+  their checksums written again (WOWENGINE_SUMS_LOG), checked first that with the power tick off they agreed.
+
+## WoWEngine-update-627 (round 627, v0.3.5.3D update 627)
+
+- **The seasonal touches no longer have a setting: they're always on** (the owner: "My thinking is just strip that ini option altogether, heck its one day a year, it doesnt need to be an ini option. So make sure the ini gets updated on a reinstall etc as well."). The [Modern] "Seasonal
+  touches" line, which was 0 by default and so hid the touches from nearly everyone, is retired.
+- An old install's WoWRevived.ini loses the line and its comment by itself: at the game's next start, on an install
+  or reinstall, and on Restore Defaults. Preset files that still carry the line no longer put it back.
+- Underneath: IniStore::Retire (a setting's value line or commented example and the comment above it);
+  settingstable::Retired / IsRetired, run first in Document; Restore Defaults and Presets skip retired names.
+  A test of an ini with and without the line, run twice.
+
+## WoWEngine-update-626 (round 626, v0.3.5.3D update 626)
+
+- **Losing a capital loses the war, as in the original, on every earth** (the owner: "Losing the capital is losing the game I believe, so we also need to check and match that behaviour in such a way that it matches the original game behaviour." "I am fairly certain losing London loses the game, I am not sure if the same is the case for the Grampian mountains but I would imagine it is."). Checked against
+  the original: winning a battle in the other side's home ends the war. If the Martians take London, the Humans
+  lose; if the Humans take the Grampians (sector 3), the Martians lose. Both capitals count, and the engine already
+  did this. Losing your own home's command building with no battle on also loses the game, as in the original.
+- Fixed: with the homes moved (a random campaign's homes=) or on a made earth, taking the Martians' home ended the
+  war with the DEFEAT movie instead of VICTORY (the ending was worked out from the numbers 30 and 3, not the
+  earth's homes). The ending now follows the earth's homes. The original earth is unchanged.
+- The "invasion of a capital" sound and the computer player's extra weight on guarding and holding its capital now
+  follow the earth's homes too (30 and 3 on the original earth, as before).
+- As in the original, a capital left with no units and no defences that the enemy simply walks into is lost like
+  any other undefended sector, without a battle, and that doesn't end the war (0x41AB00 has no such test).
+- **The voice after a battle now matches what happened** (a player's report, Darth1138: "Another thing I noticed that I think is a bug: the voice or whatever whenever an attack fails never says that the attack was repelled. Instead, they act as if the sector has been 'lost'"). Back on the war map
+  the voice said "Sector lost" (or "Attack successful") after every battle, whoever had held the sector. Now, as in
+  the original, it gives all four: Attack successful, Attack failed, Invaders repelled and Sector lost, the same as
+  the box at the end of the battle.
+- Underneath: warmap::IsHome; WarMap::EndCode by the earth's homes; the invasion sound (0x13A), the war map AI's
+  stay and front weights, KeyBuildingLost through IsHome; the battle report's +0x6C the side holding the sector as the battle began (it had been the beaten side, so 0x41AED0's "held" sounds 0x13D / 0x13F never played). Test: the homes on both earths.
+
+## WoWEngine-update-625 (round 625, v0.3.5.3D update 625)
+
+- **A Command Post can be built in a sector that fights on London's or the Grampians' battle map** (a player's report:
+  "One thing of note is that the battlemap which in the OG game contains the capital sector (London/Grampian Mountains) somehow prevents me from building anything like a Command Post when unoccupied."). On a made earth, or the original's with its homes moved, an empty sector using one of those two maps offered
+  only the capital's own building (Parliament, the Martian Base), which nothing can build, so no command building at
+  all. Now the capital's building belongs only to the side's own home; every other sector offers the Command Post
+  (Humans) or the Communications Centre (Martians). The original earth plays as before: London and sector 3 are the
+  homes there, as in the original game.
+- A made earth's sector on London's map no longer starts with a second Parliament (nor one on the Grampians' map a
+  second Martian Base): it gets an ordinary command post, as the old home of a moved one already did.
+- Losing the command building in a sector numbered 30 or 3 of a made earth no longer forfeits the units there as if
+  it were a capital: the homes of the earth being played are the capitals.
+- The same rule decides what counts as a sector's command building, on the war map (the sector's Build List, the
+  computer player) and in battle (the key building, the start view, Scan): a moved home's capital counts there, and a
+  Parliament a made earth put on a sector before this update still counts. On the original earth it is the game's
+  own test, so its records play as before.
+- Underneath: warmap::CommandBuilding / IsCommandBuilding;
+  WarMap::BuildOptions, FinishConstruction, SiteTaken, HasCommandPost, AiSiteObject and the AI's sector survey;
+  SkirmishBase's plan retyped on made earths; the battle map's key-building tests and KeyBuildingLost's homes. Test:
+  the command building on the original earth and on a made one with its homes and borrowed maps moved.
+
 ## WoWEngine-update-624 (round 624, v0.3.5 update 624)
 
 - **A password for network matches** (TASKLIST N5, the owner: "we should add a password field to the network campaign mode, it should be starred out when typing with the V key noted for viewing the password or hiding it in the tooltip for that field, it should be optional to have a password of course, this would be for general protection, functionality and for when we have multiplayer fully tested and working with more than 2 players to a battlemap"): Start Network Game and Join Network

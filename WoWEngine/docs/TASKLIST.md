@@ -54,6 +54,9 @@ years of work the owner has marked as after the release. What stands between now
   shape: plain F keys inside the editors' own screens (earth editor, drawing, save, AI and OJD editors, where the F keys
   are free), Ctrl kept where the game's own F keys live, or an option ([Keys]) choosing which; each key already a
   [Keys] setting, so the player can rebind meanwhile.
+- [x] R15. (Round 637, players' reports) The voice after taking a sector ("Attack successful", not "repelled"); the window's close saves the campaign; a failed save shown.
+- [x] R16. (Round 637, Darth1138: "defenses are placed prebuilt instead of their unconstructed bases"; round 638, "When I place standard buildings down, they are shown as properly unbuilt, with only the base of the building there. However, with defences, they are shown as completely built, just unable to fire until they are 'built' by the digging mechanism/sappers lorry") Done in round 638: an unfinished emplacement has only its base (no turret, guns or parts) until built.
+- [ ] R5d. (Round 636, the owner: "can you update release notes md accordingly for the next release, version numbers and all, look around and do one last tidy up as well for any documentation that might still be on the previous version number etc") v0.3.5: the release notes (docs/RELEASE-NOTES.md) and the steps (docs/RELEASE-STEPS.md) ready, docs on the old version brought up to date; the owner releases, then the version goes to 0.3.6.
 - [x] R14. (Round 605, players' reports after v0.3.4) Several defence guns selected at once by Shift (and a drag box
   over guns); Mined Wire Walls set off by walkers and breaking post by post; the youlikeit cheat's build times in
   battle's Build List.
@@ -71,7 +74,7 @@ years of work the owner has marked as after the release. What stands between now
   guides the launcher lists, the keyboard page)
 - [x] R9. Seasonal touches (round 424, the owner): Santa hats on the main and pause menus on 25 December and a line of
   cheer for each side under them in the five languages, by the player's own local date ([Modern] "Seasonal touches",
-  **off by default**; done in 424); the days in one table (src/core/Seasons.h) and a calendar of all 366 days made
+  **off by default**; done in 424; round 627: always on, the setting retired); the days in one table (src/core/Seasons.h) and a calendar of all 366 days made
   from it (docs/CALENDAR.md, tools/make_calendar.py), so a day's cheer is a line added; in the long run a touch for
   special days or every day of the year (hats, simple dress-up, mirrored), events of their own, and a "turn every
   touch on" button (Round 588, V034-PLAN.md 7.1: Christmas done (round 424, the calendar's table); the other days split to R9b)
@@ -286,6 +289,53 @@ wanted ("run the review workflow"), and R5 (Run workflow with release ticked, th
 - [ ] A6q. (Listed as A6i in round 613; renamed round 624.) (Round 613, the owner: "a full deep dive and analysis on the map structure and ensure we can get them
   procedurally generating with as much accuracy and detail as possible") docs/MAPGEN.md: the original's battle map
   structure, how made maps work now, the gaps, and the plan, worked through from round 614.
+- [ ] A6r. (Round 639, the owner: "lay out a long and detailed plan to making accurate battlemap procedural generation so that with the multiverse we have another default toggle option that allows the warmap and battlemap to generate to match and look alike, but also have fully procedural battlemaps versus what we have now which is a remix of the original maps, which can be carried forward as that toggle, but procedural would be default.") docs/PROCEDURAL-MAPS.md: the plan, phases 0-16 (about 37 rounds). Battle maps
+  Procedural (lands=5, the default once phase 16 passes), Remixed (lands=1-4, today's, kept), Original (lands=0);
+  "Match the war map" (landmatch=1, default) cuts each battle map from the earth's own layers; mapgen= the generator's
+  version. Takes in A6q's steps 2-13.
+  Round 640 (the owner: "lay out a long task list and work through as many phases as you can"): the first playable pass, `lands=5` playing with phases 0, 3-7, 9, 10 and 12
+  in a first form and phase 1's survey (PROCEDURAL-MAPS.md section 4a). Next: --mapgen-check (1), earth layers (2),
+  towns (8), bridges and railways (7), then 13-16.
+  Round 641 (the owner: "keep going with the next phases, villages and roads, buildings could all be procedurally done
+  rather than copied from the originals"): phase 8's first pass as `mapgen=2` (farms, villages, a town, landmarks)
+  and bridges over water in phase 7 (PROCEDURAL-MAPS.md 4a, 4b). Next: walls, docks, railways (7), --mapgen-check
+  (1), earth layers (2), then 13-16.
+  Round 642 (the owner: "work through each one bye one until done"): `mapgen=3`: the ways in kept on the main land
+  (the arena's stranded unit gone), railways kept clear and bridged or embanked, docks on open water; walls and
+  fences left out (none in the originals). Next: --mapgen-check (1), earth layers (2), then 13-16.
+  Round 643 (the owner: "yes move on to the procedural work next finish it up"): `--mapgen-check` (1), every generator pinned and the land in the
+  network check (15), no road across a base's ground and woods as dense as the originals' (`mapgen=4`, 11). Next:
+  earth layers (2), then 13, 14 and 16.
+  Round 644 (the owner: "yes move on to the procedural work next finish it up"): phase 2's rivers: the earth's
+  (`warmap::RiverFlow`) carved by every battle map under them and drawn on the war map (`mapgen=5`). Next: the land
+  cover, towns and roads on the earth (2), then 13, 14 and 16.
+  Round 645 (the owner: "excellent work, repo updated, continue"): phase 2's towns and roads (`warmap::TownsAndRoads`), laid by
+  the battle maps (`mapgen=6`) and drawn on the war map. Next: the land cover (2), then 13, 14 and 16.
+  Round 646 (the owner: "Continue phase 2"): phase 2's land cover (`warmap::LandCover`), followed by the battle maps'
+  ground and woods (`mapgen=7`) and tinting the war map. Next: the railways on the roads' places (2), then 13, 14 and 16.
+  Round 647 (the owner: "not bad at all, I found a building on the railway so that is something to watch for but yes continue!"): phase 2's railways (`warmap::EarthRailways`), drawn on the war map and laid by the
+  battle maps (`mapgen=8`); a railway laid over any battle map clears its bed of buildings and trees
+  (`railways::ClearOfLines`). Phase 2 done. Next: 13, 14 and 16.
+  Round 648 (the owner: "Start phase 13"): phase 13's "Make this sector again" (`sectorseed=`, Alt and the wheel over a sector on
+  the menus' earth); the battle map editor on procedural maps checked. Next: procedural maps in dump as a mod and
+  `--package` (13), then 14 and 16.
+  Round 649 (the owner: "Finish phase 13"): procedural maps packed for WoW.exe (Pack for the original game,
+  `wowdump --package` with a `lands=5` line). Phase 13 done. Next: 14, then 16 (the owner's).
+  Round 650 (the owner: "Start phase 14"): the battle maps' painting threaded, same bytes, about three times faster
+  on four cores; each map's making timed in the log. Phase 14 done. Next: 16 (the owner's).
+  Round 651 (the owner: "Prepare phase 16"): the gates measured (survey on five earths, the match measure, the arena,
+  a gallery); the default not switched. Next: the owner's eye and the switch.
+  Round 652 (the owner: "Improve maps first"): `mapgen=9`, fields in blocks of their own colour, broader patches,
+  crags on the earth's rock, winding necks with ragged ends; gates measured again. Next: the owner's eye and the switch.
+  Round 653 (the owner: "Improve maps more"): `mapgen=10`, the classes tidied (no specks, larger farmlands), smoother
+  land, rivers that bend; gates measured again. Next: the owner's eye and the switch (or the big hills and cliffs).
+  Round 654 (the owner: "Hills and cliffs first"): `mapgen=11`, big hills with scarps, sea cliffs, the Grampians'
+  stepped ring and London's river at the homes, the capitals' own plans on made earths. Next: the gates measured
+  again with the game's files, the owner's eye and the switch.
+  Round 655 (the owner: "Switch the default"): **switched**: the menus' battle maps procedural (`lands=5`), the
+  menu's kept line moved once. Next: `mapgen=11` tried in the game and measured with the game's files.
+  Round 656 (the owner: "Carry London river on"): `mapgen=12`, the Humans' home river the earth's own, over its
+  neighbours' maps to the sea, bridged, the base on its bank.
 - [x] M9. (Round 615, the owner: "we may as well ensure the player names their saves"; "the CD music still stops
   playing when I close the pause menu") campaigns need a name; the music plays on past the maps' menus. Done round 615; round 616 (the owner: "the music
   still cancels") gave it its own setting, as WoW Engine's options off had skipped it.
@@ -307,6 +357,24 @@ wanted ("run the review workflow"), and R5 (Run workflow with release ticked, th
   all of the documentation accordingly as well, including the main readme section 15") the network password (N5),
   then this list and the documentation checked against the code: N5, J1b, K1 and item 24 ticked; J1e, J1f, K2 and
   24a brought up to date; Phase O's notes corrected. Done round 624.
+- [x] M21. (Round 628, another player's notes; the owner: "2 needs fixing", "7 fixing this is also worthwhile", "8 that definitely needs fixing then") Power Plant and electric fences, destinations kept, retreat counters and tooltip, resource bar clicks, battle Scroll Speed.
+- [x] M22. (Round 629, the owner: "3 are worthwhile additional options", "in the long run every key should be rebindable") mouse lock and smooth key scrolling options; rebindable keys, the speed keys first; an Original Options page under Modern Gameplay. Later: war map zoom ("5 worthwhile adding a zoom there as well"). Done in round 629 but the war map zoom.
+- [x] M27. (Round 634, the owner: "did we also look at the auto resolve, apparently 2 ironclads in human vs human lost against a truck which shouldnt happen, how does auto resolve in battles work out strength etc") Auto Resolve by the original's AI.ojd strength, not the head count.
+- [ ] M28. (Round 634, the owner: "the minimaps also look terrible because they are low res but that is a separate issue, we could look at rerendering the minimaps via the terrain or an overhead render or something in the future as a modern option") A Modern option: the minimaps drawn again from the battle map's ground (or an overhead render of the 3D view) at the size shown, sharp on the large map (M), the game's own pictures kept as the default.
+- [x] M29. (Round 635, the owner: "the notification should take priority and the moving around on the minimap be released") A message box coming up lets go of a mini-map drag (and whatever else the button held), war map and battle map.
+- [ ] M27b. (Round 634) The arena's measure of the closest pairings (a top-mark lorry group against first-mark ironclads), to see whether the weights want a Modern adjustment for Auto Resolve.
+- [x] M26. (Round 633, the owner: "everything should always be rebindable because of accessibility generally") Every key: any key the game reads moved to any key, mouse or pad button, everywhere (modifiers and clicks too). Nothing fixed.
+- [x] M25. (Round 632, the owner: "in the long run every key should be rebindable") walk about's 27 keys and the earth drawing's 17 as Keys groups; F8, F9, X on the battle map's pages, Delete and Insert on the editor's. Still fixed: Escape, Ctrl+digit, the drawing's Ctrl+Z / Ctrl+Y, the earth editor's own screen.
+- [x] M24. (Round 631, the owner: "5 worthwhile adding a zoom there as well", "could you check the time as the user says they think it might run slower or different to the original") war map zoom; the clock's speed table (0x4BA470) made the original's, over "Game Frequency"; the speed keys' rebinding checked. Next: the rest of the keys rebindable (walk about, the editors' fixed keys).
+- [x] M23. (Round 630, the owner: "we will also need to do the hiding of the wires after all of this") the electric fence's wires hidden for an update when wired with no Power Plant (0x48C650). Then: war map zoom; the rest of the keys rebindable (walk about, the editors' fixed keys).
+- [x] M20. (Round 627, the owner: "just strip that ini option altogether, heck its one day a year, it doesnt need to be an ini option. So make sure the ini gets updated on a reinstall etc as well.") the seasonal touches always on;
+  [Modern] "Seasonal touches" retired: its line and comment leave WoWRevived.ini at the engine's start, an install or
+  reinstall and Restore Defaults, and presets skip it. Done round 627.
+- [x] M19. (Round 626, the owner: "Losing the capital is losing the game I believe, so we also need to check and match that behaviour in such a way that it matches the original game behaviour.") both capitals end the war as in the original; the ending, the capital sound
+  and the AI's capital weights by the earth's homes; and the battle result's voice for a sector that didn't change hands
+  (a player's report). Done round 626.
+- [x] M18. (Round 625, a player's report: "One thing of note is that the battlemap which in the OG game contains the capital sector (London/Grampian Mountains) somehow prevents me from building anything like a Command Post when unoccupied.") the capital's building asked for only in the side's own home; a
+  Command Post or Communications Centre everywhere else. Done round 625.
 - [x] A6k. (Round 614, the owner: "we should also flatten railway tracks a little or entirely, gauge how they are done
   across the original maps") made maps' railway beds levelled as measured on the originals; [Modern] "Level made
   railways". Done round 614.

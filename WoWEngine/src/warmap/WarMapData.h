@@ -417,6 +417,32 @@ namespace wow::warmap
     inline const SectorInfo& Bounds(int sector) { return Geo().info[size_t(sector >= 0 && sector <= SectorCapacity ? sector : 0)]; }
     inline const std::array<int, 16>& Borders(int sector) { return Geo().borders[size_t(sector >= 0 && sector <= SectorCapacity ? sector : 0)]; }
     inline int LandOf(int sector) { return sector >= 1 && sector <= Count() ? Geo().land[size_t(sector)] : sector; }
+    // (round 625, a player's report: "the battlemap which in the OG game contains the capital sector (London/Grampian
+    // Mountains) somehow prevents me from building anything like a Command Post when unoccupied") the command building
+    // a side builds in a sector: the capital's form (278 London's Parliament, 830 the Martian Base) in that side's own
+    // home only, the Command Post (58) or Communications Centre (120) everywhere else. The game's 0x116 / 0x33E test
+    // the sector's number (30, 3), the homes of its one earth; the engine had tested the battle map a sector borrows,
+    // so a made earth's sector fighting on London's or the Grampians' map, or the original's with its homes moved,
+    // offered only the capital's form, which nothing builds. Unchanged on the original earth.
+    inline int CommandBuilding(int sector, bool human)
+    {
+        return human ? (sector == Geo().humanHome ? 278 : 58) : (sector == Geo().martianHome ? 830 : 120);
+    }
+    // (round 625, the owner: "Losing the capital is losing the game") the earth's two capitals: the original's 30 and 3,
+    // a made earth's or moved homes' own (0x4212A0, 0x41AB00's sounds and the war map AI test the numbers 30 and 3,
+    // which are the homes on the game's one earth)
+    inline bool IsHome(int sector) { return sector >= 1 && (sector == Geo().humanHome || sector == Geo().martianHome); }
+    // a side's command building in a sector: the one it builds there (CommandBuilding), or the capital's form where the
+    // sector fights on that capital's own battle map (a made earth's copy of London's plan from before round 625, kept
+    // counting). On the original earth that is exactly the game's test (0x43C990: 278 in 30, 830 in 3, else 58 / 120),
+    // so a Communications Centre in sector 3 still isn't the Martians' command building there
+    inline bool IsCommandBuilding(int type, int sector, bool human)
+    {
+        if (type == CommandBuilding(sector, human)) return true;
+        return human ? (type == 278 && LandOf(sector) == 30) : (type == 830 && LandOf(sector) == 3);
+    }
+    // either side's
+    inline bool IsCommandBuilding(int type, int sector) { return IsCommandBuilding(type, sector, true) || IsCommandBuilding(type, sector, false); }
 
     inline bool Landlocked(int sector) { return sector >= 0 && sector <= SectorCapacity && Geo().landlocked[size_t(sector)]; }
 
@@ -560,11 +586,13 @@ namespace wow::warmap
     constexpr int WideNameText = 0x7000;
     inline int NameText(int sector) { return sector <= SectorCount ? 0x002 + sector : WideNameText + sector; }
 
-    // The game clock (the calendar, 0x41F550): its time in hours goes up by Speeds[speed] / 30 every game update
-    // (0x41F640 keeps speed / "Game Frequency" at +0x2C, 0x41F6C0 adds it), and each whole hour moves the date on
-    // (0x41B770). The speed is the speed slider's position, 0-10 (a scrollbar of 11, 0x431E30), and the table at
-    // 0x4BA470 is floats 0.0-10.0, so it's that many game hours every 30 updates.
-    inline constexpr float Speeds[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }; // 0x4BA470
+    // The game clock (the calendar, 0x41F550): its time in hours goes up by Speeds[speed] / "Game Frequency" every
+    // game update (0x41F640 keeps the table's float over dword_4B84C8 at +0x2C, 0x41F6C0 adds it), and each whole
+    // hour moves the date on (0x41B770). The speed is the speed slider's position, 0-10 (a scrollbar of 11,
+    // 0x431E30), and the keys' 1-9 and 0 for 10 (0x41A4A1). The table at 0x4BA470 is the game hours a second:
+    // 0, 1, 2, 3, 4, then two more a step to 16. (Round 631: it was read as 0-10 until then, so speeds 5 to 10
+    // ran slower than the original's, the top one 10 hours a second where the game's is 16.)
+    inline constexpr float Speeds[] = { 0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 16 }; // 0x4BA470
 
     // Moves a date (the DtTm words: hours elapsed, minute, hour, day and month from 0, year) on by some hours.
     inline void AdvanceDate(uint16_t (&d)[6], int hours);

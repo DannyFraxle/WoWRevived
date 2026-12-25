@@ -61,8 +61,8 @@ namespace wow
     {
     public:
         // (round 385) the groups of keys the Keys screen shows and [Keys] binds, each paged by its count (Keys.cpp)
-        struct KeyAction { const char* name; int key; int text; };
-        enum { KeysWar = 0, KeysBattle = 1, KeysBattleEditor = 2, KeysWarEditor = 3, KeyGroups = 4 };
+        struct KeyAction { const char* name; int key; int text; int arg = 0; };   // arg: (round 629) a number for the text's %s
+        enum { KeysWar = 0, KeysBattle = 1, KeysBattleEditor = 2, KeysWarEditor = 3, KeysWalk = 4, KeysDrawing = 5, KeysEvery = 6, KeyGroups = 7 };   // (round 632: walk about, the drawing; 633: every key)
         static const std::vector<KeyAction>& KeyActions(int group);
         FrontEnd(Resources& res, FrontEndSettings settings, Settings& ini, const GameFiles& files);
         ~FrontEnd() { if (live == this) live = nullptr; }
@@ -105,7 +105,11 @@ namespace wow
             }
         }
         void OnKey(int sdlKey);
-        void OnKeyUp(int sdlKey) { if (screen) screen->OnKeyUp(sdlKey); }
+        void OnKeyUp(int sdlKey);
+        // (round 629, a player's notes: "locking the mouse") [Modern] "Lock mouse": 0 never, 1 on the war map and the
+        // battle map, 2 always; the window keeps the pointer (SDL_SetWindowMouseGrab), so edge scrolling works on a
+        // second screen or in a window
+        bool MouseLockWanted() const;
         void OnText(const char* utf8) { if (MenuEditText(utf8)) return; if (NetText(utf8)) return; if (screen) screen->OnText(utf8); }
         void OnMouseMove(int x, int y);
         void OnMouseLeave() { mouseInside = false; }
@@ -152,6 +156,7 @@ namespace wow
         uint32_t MatchTick() const { return netMatch && netMatch->step ? netMatch->step->Tick() : 0; }
         uint32_t MatchStage() const { return netMatch ? netMatch->stage : 0; }
         uint32_t MatchTicksRun() const { return netMatch ? netMatch->ticksRun : 0; }
+        void SaveOnClose();         // (round 637) the window closed: the campaign saved as Quit does, outside a battle
         void RequestMatchPause();   // the Pause key in a match: the match's pause (by its option), not the window's
 
     private:
@@ -378,7 +383,7 @@ namespace wow
         void SetArenaDepth(int side0, int side1) { arenaDepth[0] = std::clamp(side0, 0, 10); arenaDepth[1] = std::clamp(side1, 0, 10); }
         // the last skirmish's settings as they resolved (its line), for the arena's report
         std::string LastSkirmishLine() const;
-        struct ArenaStatus { bool inBattle = false, decided = false; int tick = 0; int counts[2] = {}; };
+        struct ArenaStatus { bool inBattle = false, decided = false; int tick = 0; int counts[2] = {}; std::string few; };   // few: (round 641) a side down to three or fewer, its units
         ArenaStatus Arena() const;
     private:
         std::filesystem::path replayFile;
@@ -501,6 +506,8 @@ namespace wow
         void StationOptions(WarMap& map) const;                 // (round 608) the stations' defaults and bonuses
         std::vector<int> buildableScenery;                      // (round 583) WarMap::MapOwnSceneryTypes, kept
         std::unique_ptr<Screen> PodsMenu(int previous);         // (round 577) Pods and research
+        std::unique_ptr<Screen> OriginalOptionsMenu(int previous);  // (round 629) the original's registry values
+        void ApplyOriginalOptions();
         warmap::CarryRules Carriers() const;   // (round 564) the carriers' rules from the settings
         // (update 342) the computer player: the original's, the bottom of the scale, as a toggle, and WoWEngine's own
         // depths after it on a slider ([Modern] "Computer player depth", 0 the original's)
@@ -883,6 +890,21 @@ namespace wow
         int battleZoom = 0;
         void PanelSize(int w, int h, int& panelW, int& panelH) const;
         int BoundKey(int key, int group) const;     // MODERN: [Keys], the maps' keys as the player set them
+        // (round 632) only the group's actions whose game key is one of `only`
+        int BoundKey(int key, int group, std::initializer_list<int> only) const;
+        // (round 632) walk about's held keys: is a key down that acts as `gameKey` (Walk about's [Keys])
+        bool WalkKeyHeld(int gameKey) const;
+    public:
+        // (round 633, the owner: "everything should always be rebindable because of accessibility generally") every
+        // key the game reads, moved to any key, mouse or pad button, before anything else sees it (main.cpp); not while
+        // a Keys row waits for its key, so the key pressed is the one kept
+        int RemapKey(int key) const { return CapturingKey() ? key : BoundKey(key, KeysEvery); }
+        bool CapturingKey() const;
+        void NoteHeld(int key, bool down);          // the keys and buttons held, as pressed (main.cpp)
+        void ClearHeld() { held.clear(); }
+        bool KeyHeld(int gameKey) const;            // a key held that acts as gameKey
+    private:
+        std::vector<int> held;
         // (update 350, PLAN I9) the Keys screen (Keys.cpp): each map's actions, their keys shown and changed
         int KeysGroupOfPage() const;
         std::unique_ptr<Screen> KeysMenu(int page, int previous);
@@ -890,9 +912,18 @@ namespace wow
         bool KeysCommand(const Command& command);
         bool KeysKey(int key);              // a key pressed while a row waits for one
         int keyCapture = -1;                // the row waiting for a key (-1 none)
+        // (round 629) [Modern] "Smooth key scrolling": the scroll keys held (bits up, down, left, right) and the
+        // view's glide (pixels an update), with what's left of a pixel carried
+        int heldScroll = 0;
+        float glideX = 0, glideY = 0, glideRestX = 0, glideRestY = 0;
+        const Screen* glideScreen = nullptr;
+        bool SmoothScrollKey(int key, bool down);
+        void GlideUpdate();
         int keysPage = 0, keysBack = 0x8E;
         void BattleView(const BattleMap& battle, int zoom, int w, int h, int& landW, int& landH, int& panelW, int& panelH) const;
         void ZoomBattle(int steps);
+        // (round 631, the owner: "5 worthwhile adding a zoom there as well") the war map's zoom, as the battle's
+        void ZoomWar(int steps);
         int LastSlot() const;
         int HighestSave() const;
         std::vector<int> SavedSlots(bool civilWar = false) const;

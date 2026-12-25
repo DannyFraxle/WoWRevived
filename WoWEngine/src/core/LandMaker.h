@@ -30,6 +30,9 @@ namespace wow::landmaker
         int width = 0, height = 0;
         std::vector<uint8_t> texels;    // 0 where nothing is drawn
         std::vector<uint8_t> water;     // 1 where the cell is water (ATM types 1-3)
+        // (round 640, docs/PROCEDURAL-MAPS.md phase 1) each pixel's cell's ground class (the ATM's low nibble), 0x80
+        // added where the cell's eight neighbours are all of its class (the class's own inside, not a border)
+        std::vector<uint8_t> cls;
     };
     Ground GroundImage(const Terrain& cls);
 
@@ -75,6 +78,16 @@ namespace wow::landmaker
     // (round 539) `shifts` (TownShifts) each cell's painting taken from another cell's place: the towns moved
     std::vector<uint8_t> WriteClsDraped(const Land& land, const Ground& ground, const Terrain& original, uint64_t seed,
                                         const std::vector<int16_t>* shifts = nullptr);
+    // (round 640, docs/PROCEDURAL-MAPS.md phase 9) the patches painted by a rule, not from a picture: each pixel's
+    // texel `paint` gives for its place on the ground (u its column, v its row, in cells, as fractions; h its height
+    // there), so a painting can follow the ground's own classes and not the heights it's drawn over. Patches the same
+    // bytes written once, as WriteCls's.
+    using Painter = std::function<uint8_t(double u, double v, double h)>;
+    std::vector<uint8_t> WriteClsPainted(const Land& land, const Painter& paint, const Terrain* keepHeader = nullptr);
+    // (round 650, docs/PROCEDURAL-MAPS.md phase 14) how many threads WriteCls (and so every Write*Cls) makes its rows'
+    // patches on: 0 (the default) as many as the machine has, at most 16; 1 on the calling thread alone. The file is
+    // the same whatever the number
+    void SetWriteThreads(int threads);
     // the projected top of a map's ground (GroundImage's y = 0)
     int GroundTop(const Terrain& cls);
     // (round 619) the CLS's own patches repainted: every texel of every half cell passed through `repaint` (its x and

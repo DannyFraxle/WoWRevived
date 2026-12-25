@@ -1,6 +1,8 @@
+#include "core/Hash.h"
 #include "core/DetMath.h"
 #include "core/EngineText.h"
 #include "battlemap/BattleMap.h"
+#include "warmap/WarMapData.h"
 #include "core/Station.h"
 #include "frontend/PanelLayer.h"
 #include "frontend/PopupRows.h"
@@ -50,6 +52,8 @@ namespace wow
             for (BattleGroup& g : setup.groups)
             {
                 for (auto& [x, y] : g.places)
+                    if (x != 0.0f || y != 0.0f) { x = float(x * setup.scaleX); y = float(y * setup.scaleY); }
+                for (auto& [x, y] : g.goals)
                     if (x != 0.0f || y != 0.0f) { x = float(x * setup.scaleX); y = float(y * setup.scaleY); }
                 if (g.startX || g.startY) { g.startX = OutX(g.startX); g.startY = OutY(g.startY); }
                 if (g.hasLine) { g.line[0] = OutX(g.line[0]); g.line[1] = OutY(g.line[1]); g.line[2] = OutX(g.line[2]); g.line[3] = OutY(g.line[3]); }
@@ -156,9 +160,15 @@ namespace wow
             }
         }
         // (round 611, TASKLIST A6f) a made earth's railways, from its seed, toward the sectors they run to
-        if (!s.railExits.empty()) LayMadeRails(t);
+        if (!s.railExits.empty() || !s.madeRailLines.empty()) LayMadeRails(t);
         land = Landscape::Create(t, Landscape::Tweaks{ s.maxSlope, s.noBuildBorder });
         tiles = TerrainTiles::Load(t);
+        {
+            Hash lh;
+            lh.Bytes(t.heights.data(), t.heights.size());
+            lh.Bytes(t.tiles.data(), t.tiles.size());
+            landHash = lh.Value();
+        }
         // the sector's Damage Layer (0x439870): with none yet, one the landscape's size (+0x24 x +0x28, 0x404F50),
         // all 0; then (0x405020) unpacked and every byte less 1000 / [BattleMap] "Damage reduction divisor" (500:
         // 2), at least 0, as the scorch. byte_4D25A0, the shym cheat, clears it first, once.
@@ -285,13 +295,14 @@ namespace wow
         // deployment centre (dword_4F742C / 4F7434) unless both are 0; else on the map's middle; projected (with the
         // height there), less half the screen
         int cx = 0, cy = 0;
-        const int hq = s.human ? deploy::HumanHq(s.sector) : deploy::MartianHq(s.sector);
+        // (round 625: the side's command building by the earth's homes, as a moved home's capital stands outside 3 and 30)
+        auto isHq = [&s](int type) { return warmap::IsCommandBuilding(type, s.sector, s.human); };
         bool found = false;
         size_t at = 0;
         for (const BattleGroup& g : s.groups)
         {
             const size_t n = g.places.size();
-            if (!found && g.list == 2 && g.type == hq && n)
+            if (!found && g.list == 2 && isHq(g.type) && n)
             {
                 int minX = 1000000, maxX = -1000000, minY = 1000000, maxY = -1000000;
                 for (size_t i = at; i < at + n && i < units.size(); i++)
@@ -408,7 +419,11 @@ namespace wow
             auto d = setup.units->find(u.type);
             const bool vehicle = d != setup.units->end() && d->second.category == 1;
             const uint32_t colour = !Mine(u) ? enemyColour : vehicle ? vehicleColour : otherColour;
-            const int x = int(int16_t(miniW * int(u.x) / W)), y = int(int16_t(miniH * int(u.y) / H));
+            // (round 634, the owner: with M "the red and yellow dots ... are in the top left") in the picture's own
+            // pixels, as the original's (its byte-sized x and y below); the large map scales them as it draws. They had
+            // been in the drawn size, which past 255 wrapped round in the byte
+            const int pw = std::max(1, miniPicture->width), ph = std::max(1, miniPicture->height);
+            const int x = int(int16_t(pw * int(u.x) / W)), y = int(int16_t(ph * int(u.y) / H));
             // (round 553, 5.1) past two sides: an ally's dot light blue, a third and a fourth side's magenta and cyan,
             // as they are (not through the original's 16-bit word below, which would turn them)
             if (!Mine(u) && (Allied(u) || u.side >= 2))     // (round 555: a match's bots too)
@@ -900,6 +915,12 @@ namespace wow
                 Unit u{};
                 u.slot = int(slot);
                 if (slot < g.healths.size()) u.savedHealth = g.healths[slot];
+                if (slot < g.goals.size() && (g.goals[slot].first != 0.0f || g.goals[slot].second != 0.0f))
+                {
+                    u.hasGoal = true;
+                    u.goalX = g.goals[slot].first;
+                    u.goalY = g.goals[slot].second;
+                }
                 u.type = g.type;
                 u.x = x;
                 u.y = y;
@@ -980,7 +1001,7 @@ namespace wow
             // the command building, as the units stand now
             int hqX = -1, hqY = -1;
             for (const Unit& u : units)
-                if (u.type == deploy::MartianHq(setup.sector) || u.type == deploy::HumanHq(setup.sector))
+                if (warmap::IsCommandBuilding(u.type, setup.sector))     // (round 625: by the earth's homes)
                 {
                     hqX = int(u.x);
                     hqY = int(u.y);
@@ -1060,8 +1081,16 @@ namespace wow
         }
         if (auto d = setup.units->find(u.type); d != setup.units->end()) u.stance = d->second.field43;   // 0x495740
         SetUpGuns(u);
-        // 0x48F7C0: an emplacement not on a vehicle whose construction is under 1.0 has no guns (+0x3C 0)
-        if (IsEmplacement(u.type) && progress < 1.0f) u.guns.clear();
+        // 0x48F7C0: an emplacement not on a vehicle whose construction is under 1.0 has no children (+0x3C 0): no
+        // guns, no turret, no part drawn, only its base (round 638, Darth1138: "with defences, they are shown as
+        // completely built, just unable to fire"; the turret had stayed, drawn whole and turning to its targets)
+        const bool bareEmplacement = IsEmplacement(u.type) && progress < 1.0f;
+        if (bareEmplacement)
+        {
+            u.guns.clear();
+            u.turrets.clear();
+            SDL_Log("Battle: emplacement type %d under construction (%d%%): its base only, no turret or guns", u.type, int(progress * 100.0f));
+        }
         if (auto d = setup.units->find(u.type); d != setup.units->end() && d->second.category == 1)
         {
             u.vehicle = true;
@@ -1071,7 +1100,7 @@ namespace wow
             u.drive.phase = index < phases.size() ? phases[index] : int16_t(random::Rand());   // (see the constructor)
         }
         AddRenderer(u.type, u.x, u.y, u.heading, int(index));
-        AddPartRenderers(index);
+        if (!bareEmplacement) AddPartRenderers(index);
         // 0x48E9D0 at 0x48EB0D: then the parts its health doesn't stretch to are taken off from the last (0x48A7D0
         // with the part count less 1: the parts less 1, less ftol(the part count x the health / its most); each
         // started and given vt+0x78), so a building going up has only its first parts, more as its progress (its
@@ -1146,6 +1175,17 @@ namespace wow
                 const int vy = int((int64_t(int32_t(uint32_t(int(head.y)) << 16)) + cell / 2) / cell);
                 const int b = setup.noBuildBorder;
                 if (vx < b || vy < b || vx > land.Width() - b || vy > land.Height() - b) needs = true;
+                // (round 628, a player's notes: "It would be great if units were moved towards their assigned
+                // positions after the player leaves the map, so that they have already reached their destination
+                // when you next open the same map, as they did in the original game.") 0x422412: a place inside
+                // the border with +0x188 bit 13 still set (it was going as the map was left, and 0x490F10 made its
+                // target the route's last node) is placed afresh round that target, so it stands where it was going
+                else if (!needs && head.hasGoal)
+                {
+                    cx = int(head.goalX);
+                    cy = int(head.goalY);
+                    needs = true;
+                }
             }
             else needs = true;
         }
@@ -2210,7 +2250,7 @@ namespace wow
         {
             const BattleGroup& g = setup.groups[gi];
             if (g.list != list || !(g.Players() != viewOther)) continue;
-            if (g.type == deploy::MartianHq(setup.sector) || g.type == deploy::HumanHq(setup.sector)) { add(gi); break; }
+            if (warmap::IsCommandBuilding(g.type, setup.sector)) { add(gi); break; }     // (round 625: by the earth's homes)
         }
         for (size_t gi = 0; gi < setup.groups.size() && list >= 0; gi++)
         {
@@ -2738,6 +2778,11 @@ namespace wow
             const int worldH = int((int64_t(land.Height()) * land.Cell()) >> 16);
             for (SceneryObject& o : list)
                 if (o.x < 0 || o.y < 0 || o.x >= land.WorldWidth() || o.y >= worldH) { o.x = 0; o.y = 0; }
+            // (round 647, the owner: "I found a building on the railway") a made earth's railways laid over this map:
+            // its buildings and woods on the new track taken away (a procedural map's are kept off it already)
+            if (!madeRails.empty())
+                if (const size_t gone = railways::ClearOfLines(list, madeRails, MadeRailBed, double(land.Cell()) / 65536.0))
+                    SDL_Log("Railways: %zu buildings and tree circles taken off the made railways", gone);
             // (round 606, core/Station.h) [Modern] "Railway stations": the game's own sector maps' stations beside their
             // railways, after the rest (no rand() of theirs), unless one stands there already (a sector's own file)
             // (round 611, [Modern] "Stations on every railway") or by rule, on any map with a railway, a made one too
@@ -3502,7 +3547,9 @@ namespace wow
         if (mapEdit.on && setup.editor && MapEditRect().Contains(hudMouseX, hudMouseY)) return;     // (MODERN: not over the map edit panel)
         const int margin = Screen::windowed ? 32 : Screen::scrollBorder, W = viewW, H = viewH;    // 0x484E2C (update 304: the setting)
         if (mouseX > margin && mouseX < W - margin && mouseY > margin && mouseY < H - margin) return;
-        const int div = (W / 2) / 40;
+        // (round 628, a player's notes) [Screen] "Scroll Speed" (dword_4BA058), as the war map: 0x484DF0 serves both
+        // views; the battle map had the default's 40 written in, so the Options slider didn't reach it
+        const int div = std::max(1, (W / 2) / std::max(1, Screen::scrollSpeed));
         ScrollTo(scrollX - (W / 2 - mouseX) / div, scrollY - (H / 2 - mouseY) / div);
     }
 
@@ -3776,6 +3823,8 @@ namespace wow
             for (Turret& t : units[i].turrets) TurretTick(units[i], t);
             for (Gun& g : units[i].guns) GunTick(i, g);
             PoseParts(units[i]);
+            // (round 628) a post's update (0x48C5F0): the object's (0x496560), then its power (0x48C650)
+            if (units[i].fenceOf >= 0) PostPowerTick(units[i]);
         }
         PoseLightViews();
         // the groups (0x483B70, the chase first): each went on the same list as it was made (the constructor 0x480190,
@@ -3994,7 +4043,7 @@ namespace wow
             if ((m(44) || m(45)) && in({ 0x50, 0x51, 0x52 })) return true;
             // the command building of the battle's kind: the Martian Base (0x33E) where it's 3, else the
             // Communications Centre (0x78)
-            return (m(2) || m(3)) && t == (setup.sector == 3 ? 0x33E : 0x78);
+            return (m(2) || m(3)) && warmap::IsCommandBuilding(t, setup.sector, false);     // (round 625: by the earth's homes)
         default: return false;
         }
     }
@@ -4046,7 +4095,15 @@ namespace wow
             add(0x80CE, 1, 0x34D, 0x472);
         }
         if (!still) add(0x80CE, 0, 0x34C, 0x471);
-        if (!still && battleOn && !rpoints.empty()) add(0x80CE, 0x80B7, 0x2D, 0x479);
+        // (round 628) Retreat also asks that the sector isn't quiet (0x43D010, as Build above: both sides still
+        // have something in it), so it isn't offered once the other side is gone
+        bool bothSides = false;
+        {
+            bool ours = false, theirs = false;
+            for (const Unit& u : units) (u.players ? ours : theirs) = true;
+            bothSides = ours && theirs;
+        }
+        if (!still && battleOn && bothSides && !rpoints.empty()) add(0x80CE, 0x80B7, 0x2D, 0x479);
         add(0x80CE, 0x8067, 0x34B, 0x46F);
         if (armed) add(0x80F3, 0x80ED, 0x1E, 0x48A);
         struct Special { int command, icon, text; };
@@ -4386,6 +4443,10 @@ namespace wow
         if (const int i = PopupItemAt(HudX(x), HudY(y)); i >= 0) return 100 + i;
         if (setup.build && setup.build->WindowOpen())
             if (const int hit = setup.build->WindowHit(HudX(x), HudY(y)); hit >= 200 && hit < 400) return 10000 + hit;
+        // (round 628) a retreat arrow's tooltip (0x487580): sprintf("%s %s") of text 0x518 and the name of the
+        // sector it leads to (text sector+2), so the arrows can be told for what they are
+        if (popup.empty() && !InMinimap(HudX(x), HudY(y)) && GroupIconAt(HudX(x), HudY(y)) < 0)
+            if (const int k = MarkerAt(ViewX(x), ViewY(y)); k >= 0) return 20000 + k;
         return -1;
     }
 
@@ -4399,6 +4460,12 @@ namespace wow
     std::string BattleMap::TipText(int owner, int) const
     {
         if (owner >= 100 && size_t(owner - 100) < popup.size()) return res.String(popup[size_t(owner - 100)].text);
+        if (owner >= 20000)
+        {
+            const size_t k = size_t(owner - 20000);
+            if (k >= rpoints.size()) return {};
+            return res.String(0x518) + " " + res.String(warmap::NameText(rpoints[k].sector));
+        }
         if (owner >= 10000 && setup.build && setup.build->WindowOpen()) return setup.build->WindowTip(owner - 10000);
         return {};
     }
@@ -4630,10 +4697,14 @@ namespace wow
                         }
                     }
                 }
-                const int dotSize = bigMap ? std::max(2, 2 * miniW / std::max(1, miniPicture->width)) : 2;
-                for (const Dot& d : dots)
+                const int pw = std::max(1, miniPicture->width), ph = std::max(1, miniPicture->height);
+                const int dotSize = bigMap ? std::max(2, 2 * miniW / pw) : 2;
+                for (const Dot& d : dots)       // (round 634: the picture's pixels to the drawn size's)
+                {
+                    const int dx = miniX + d.x * miniW / pw, dy = miniY + d.y * miniH / ph;
                     for (int j = 0; j < dotSize; j++)
-                        for (int i = 0; i < dotSize; i++) plot(miniX + d.x + i, miniY + d.y + j, d.colour);
+                        for (int i = 0; i < dotSize; i++) plot(dx + i, dy + j, d.colour);
+                }
                 const int x0 = miniX + rectX, y0 = miniY + rectY, x1 = x0 + rectW - 1, y1 = y0 + rectH - 1;
                 for (int x = x0; x <= x1; x++) { plot(x, y0, rectColour); plot(x, y1, rectColour); }
                 for (int y = y0; y <= y1; y++) { plot(x0, y, rectColour); plot(x1, y, rectColour); }
@@ -4895,6 +4966,10 @@ namespace wow
         }
         endBox = box;
         popup.clear();
+        // (round 635) the box takes the mouse: a drag on the minimap or a selection box under way is let go, or the
+        // box would swallow the button's release and the view go on following the mouse
+        miniDrag = false;
+        dragging = boxActive = false;
     }
 
     // *Provisional*: a unit that died while others of its object live on isn't told (the game takes it out of the
@@ -4906,8 +4981,22 @@ namespace wow
         for (const Unit& u : units)
             if (u.ref >= 0 && size_t(u.ref) < setup.groups.size() && u.slot >= 0 && setup.groups[size_t(u.ref)].ref >= 0)
                 // (round 570) a place on a larger made map given back on the war map's scale
+            {
                 out.push_back({ setup.groups[size_t(u.ref)].ref, u.slot, std::max(1, u.health), Scaled() ? float(u.x / setup.scaleX) : u.x,
                                 Scaled() ? float(u.y / setup.scaleY) : u.y, (u.vehicle && !u.leaving) || u.editorMoved });
+                // (round 628) 0x490F10, the map left (0x439ED0 stops every object): a vehicle with a route that's still
+                // going (+0x188 bit 13) has its target set to the route's last node (in world units, as 0x483590's flag)
+                if (u.vehicle && !u.leaving && (u.drive.flags & 0x2000) && u.drive.route && !u.drive.route->nodes.empty())
+                {
+                    const RouteNode& last = u.drive.route->nodes.back();
+                    const int32_t cell = land.Cell(), half = land.HalfCell();
+                    const float gx = float(int32_t(int64_t(last.x) * cell - half) >> 16), gy = float(int32_t(int64_t(last.y) * cell - half) >> 16);
+                    UnitHealth& h = out.back();
+                    h.goal = true;
+                    h.gx = Scaled() ? float(gx / setup.scaleX) : gx;
+                    h.gy = Scaled() ? float(gy / setup.scaleY) : gy;
+                }
+            }
         // (round 573) riders still aboard: their health as it came in (untouched aboard), no place
         for (const Aboard& a : aboard)
             if (const Unit& u = a.unit; u.savedHealth > 0 && u.ref >= 0 && size_t(u.ref) < setup.groups.size() && u.slot >= 0 && setup.groups[size_t(u.ref)].ref >= 0)
@@ -5363,15 +5452,8 @@ namespace wow
     {
         const Landscape here = Landscape::Create(t);
         const double w = here.WorldWidth(), h = double((int64_t(here.Height()) * here.Cell()) >> 16);
-        std::vector<railways::Exit> exits;
-        for (const auto& e : setup.railExits)
-        {
-            const railways::Exit x = railways::EdgeExit(e[0], e[1], w, h);
-            bool same = false;
-            for (const auto& o : exits) if (o.edge == x.edge && std::abs(o.at - x.at) < 0.08) same = true;
-            if (!same) exits.push_back(x);
-        }
-        madeRails = railways::Plan(setup.railSeed, exits, w, h);
+        madeRails = !setup.madeRailLines.empty() ? setup.madeRailLines     // (round 647: the earth's own)
+                  : railways::PlanFromPlaces(setup.railSeed, setup.railExits, w, h);     // (round 642: shared with the procedural maps)
         if (madeRails.empty()) return;
         if (setup.levelRails) GradeMadeRails(t);
         const Landscape graded = Landscape::Create(t);
@@ -5424,7 +5506,7 @@ namespace wow
         landmaker::Land l{ t.width, t.height, editTerrain.heights, editTerrain.tiles, int32_t(t.header[9]), int32_t(t.header[10]), int32_t(t.header[11]) };
         t = Terrain::Load(landmaker::WriteClsAligned(l, *editGround, editGroundTop, &t), editTerrain.tiles);
         editTerrain = t;
-        SDL_Log("Battle map: %zu railways laid toward %zu neighbours (the seed's rails=)", madeRails.size(), exits.size());
+        SDL_Log("Battle map: %zu railways laid toward %zu neighbours (the seed's rails=)", madeRails.size(), setup.railExits.size());
     }
 
     // (round 614, the owner: "we should also flatten railway tracks a little or entirely, gauge how they are done
@@ -5755,6 +5837,7 @@ namespace wow
     // (round 570, V034-PLAN.md 5.5 / 5.9) the original sector's entry point, on a larger made map's scale
     void BattleMap::EntryPointHere(int previous, int moveClass, int& x, int& y) const
     {
+        if (setup.entryPoint && setup.entryPoint(previous, moveClass, x, y)) return;    // (round 640)
         deploy::EntryPoint(previous, setup.sector, moveClass, x, y);
         if (Scaled() && (x || y)) { x = OutX(x); y = OutY(y); }
     }

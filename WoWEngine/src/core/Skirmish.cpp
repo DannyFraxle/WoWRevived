@@ -1,4 +1,5 @@
 #include "core/Skirmish.h"
+#include "core/ProcMap.h"
 
 #include <algorithm>
 #include <cctype>
@@ -111,6 +112,52 @@ namespace wow::skirmish
         return out;
     }
 
+    std::map<int, int> ParseSectorSeeds(const std::string& text)
+    {
+        std::map<int, int> out;
+        size_t at = 0;
+        while (at < text.size())
+        {
+            size_t end = text.find(',', at);
+            if (end == std::string::npos) end = text.size();
+            const std::string piece = text.substr(at, end - at);
+            const size_t colon = piece.find(':');
+            if (colon != std::string::npos)
+            {
+                const int sector = std::atoi(piece.substr(0, colon).c_str()), v = std::atoi(piece.c_str() + colon + 1);
+                if (sector >= 1 && sector <= MaxSectors)
+                {
+                    if (v >= 1 && v <= 999) out[sector] = v;
+                    else out.erase(sector);
+                }
+            }
+            at = end + 1;
+        }
+        return out;
+    }
+
+    std::string SectorSeedsText(const std::map<int, int>& seeds)
+    {
+        std::string out;
+        for (const auto& [sector, v] : seeds)
+            if (v >= 1 && v <= 999) out += (out.empty() ? "" : ",") + std::to_string(sector) + ":" + std::to_string(v);
+        return out;
+    }
+
+    int SectorSubSeed(const Settings& s, int sector)
+    {
+        if (s.sectorSeeds.empty()) return 0;
+        const std::map<int, int> m = ParseSectorSeeds(s.sectorSeeds);
+        const auto it = m.find(sector);
+        return it == m.end() ? 0 : it->second;
+    }
+
+    uint64_t WithSubSeed(uint64_t sectorSeed, int sub)
+    {
+        if (sub <= 0) return sectorSeed;
+        return Mix(sectorSeed ^ (0xD1B54A32D192ED03ull * uint64_t(sub)));
+    }
+
     uint32_t GameSeed(uint64_t seed) { return uint32_t(Stream(seed, "game").Next() & 0xFFFFFFFFu); }
 
     std::string Describe(const Settings& s, bool all)
@@ -127,6 +174,9 @@ namespace wow::skirmish
         if (!old || all) out += " attack=" + std::to_string(s.attack) + " garrison=" + std::to_string(s.garrison);
         if (s.kind == Kind::Battle && (s.lands || all)) out += " lands=" + std::to_string(s.lands);
         if (s.kind == Kind::Battle && s.lands && s.mapGrow != 100) out += " mapgrow=" + std::to_string(s.mapGrow);     // (round 570)
+        // (round 640) the generator with a procedural map; (round 655) the menu's line always, so a line kept from before
+        // the default became procedural (none) is told from one where the remixed maps were chosen since
+        if (s.kind == Kind::Battle && (s.lands == ProceduralLands || all)) out += " mapgen=" + std::to_string(s.mapGen ? s.mapGen : procmap::Version);
         if (s.kind == Kind::Battle && (s.carryFliers || s.carryBoats))     // (round 574)
             out += " carry=" + std::to_string(s.carryFliers) + ":" + std::to_string(s.carryBoats);
         if (s.kind == Kind::Battle && s.sides != 2) out += " sides=" + std::to_string(s.sides);    // (round 552)
@@ -160,6 +210,13 @@ namespace wow::skirmish
             if (s.rough) out += " rough=" + std::to_string(s.rough);
             if (s.lands || all) out += " lands=" + std::to_string(s.lands);     // (round 613: the menu's line always has it)
             if (s.lands && s.mapGrow != 100) out += " mapgrow=" + std::to_string(s.mapGrow);       // (round 570)
+            if (s.lands == ProceduralLands)     // (round 640)
+            {
+                if (s.landMatch != 1 || all) out += " landmatch=" + std::to_string(s.landMatch);
+                out += " mapgen=" + std::to_string(s.mapGen ? s.mapGen : procmap::Version);
+                if (!s.sectorSeeds.empty()) out += " sectorseed=" + s.sectorSeeds;     // (round 648)
+            }
+            else if (all) out += " mapgen=" + std::to_string(s.mapGen ? s.mapGen : procmap::Version);     // (round 655, as above)
             if (s.rails) out += " rails=" + std::to_string(s.rails);       // (round 611)
             if (!s.moves.empty()) out += " moves=" + s.moves;
             if (!s.cut.empty()) out += " cut=" + s.cut;
@@ -286,7 +343,10 @@ namespace wow::skirmish
                 s.carryFliers = std::clamp(std::atoi(value.substr(0, colon).c_str()), 0, 5);
                 s.carryBoats = colon == std::string::npos ? 0 : std::clamp(std::atoi(value.substr(colon + 1).c_str()), 0, 5);
             }
-            else if (key == "lands") s.lands = std::clamp(n, 0, 4);   // (round 534: 2 with scenery; round 539: 3 its towns moved; round 541: 4 new villages)
+            else if (key == "lands") s.lands = std::clamp(n, 0, MaxLands);   // (round 534: 2 with scenery; round 539: 3 its towns moved; round 541: 4 new villages; round 640: 5 procedural)
+            else if (key == "landmatch") s.landMatch = std::clamp(n, 0, 1);    // (round 640)
+            else if (key == "sectorseed") s.sectorSeeds = SectorSeedsText(ParseSectorSeeds(value));     // (round 648)
+            else if (key == "mapgen") s.mapGen = std::clamp(n, 0, procmap::Version);     // (round 640: a later generator's number plays as this one's)
             else if (key == "moves") s.moves = value;
             else if (key == "landpull") s.landPull = std::clamp(n, 0, 100);
             else if (key == "shape") s.shape = value == "original" ? 1 : 0;

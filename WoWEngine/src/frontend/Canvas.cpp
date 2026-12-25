@@ -241,7 +241,7 @@ namespace wow
         DrawImage(tall, shade->Level(0), x - g->hotX, y - g->hotY, blend);
     }
 
-    void Canvas::DrawSpriteRows(int gtype, int frame, int x, int y, int firstRow, int rows, int level)
+    void Canvas::DrawSpriteRows(int gtype, int frame, int x, int y, int firstRow, int rows, int level, Blend blend)
     {
         const IndexedImage* image = res.GetFrame(gtype, frame);
         const ShadeTable* shade = res.ShadeFor(gtype);
@@ -255,7 +255,7 @@ namespace wow
         if (level == 0)
             if (const Resources::ColourImage* c = res.GetColourFrame(gtype, frame))
             {
-                DrawColour(*c, x - originX, y - originY, firstRow, rows, Blend::Opaque);
+                DrawColour(*c, x - originX, y - originY, firstRow, rows, blend);
                 return;
             }
         const uint32_t* colours = shade->Level(level);
@@ -268,7 +268,8 @@ namespace wow
             for (int ix = std::max(0, -x); ix < image->width && x + ix < width; ix++)
                 if (src[ix])
                 {
-                    dst[x + ix] = colours[src[ix]];
+                    dst[x + ix] = blend == Blend::Opaque ? colours[src[ix]]
+                                                         : ((colours[src[ix]] >> 1) & 0x7F7F7F) + ((dst[x + ix] >> 1) & 0x7F7F7F);
                     if (image->width <= SharpMask::IconSize && rows <= SharpMask::IconSize) sharpMask.Note(pixels, size_t(sy) * width + x + ix);
                 }
         }

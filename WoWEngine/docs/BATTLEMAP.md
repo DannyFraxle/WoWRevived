@@ -1128,8 +1128,13 @@ type's +0x28 is 0) and one part (record 28): its post's type (451 695 WireF, 452
   brace from -16 to -4; 694 the same and the other brace (-4 to -16); 465-467 at -16, -10 and -4. Black for the
   Human fences (dword_4DAF88), and 6-bit (16, 16, 45), (45, 16, 16) and (32, 16, 45) for the electric, laser and
   plasma ones (dword_4DAFBC-0x4DAFC4, 0x40B120). *Provisional*: the engine draws them over the land's objects (the
-  game puts each line in the view's list just in front of the nearer post); 467's fourth line, a flicker
-  (0x48C650, its trigger not found) and the posts' mini-map dots (0x48C870) aren't in.
+  game puts each line in the view's list just in front of the nearer post); 467's fourth line and the posts' mini-map dots
+  (0x48C870) aren't in. The electric posts' power (0x48C650, round 628): a finished, wired post (465-467) counts
+  down a timer (rand(50)+30 updates); at zero one of its lines (rand(3)) blinks out for an update with the zap
+  sound, and if the map has no finished Power Plant (type 0x77, the count dword_59E174) the wires of this post and
+  the one before go dead and the fence can be crossed. A post wired at its start (0x48BE30) with no plant started
+  yet has its lines collapsed at once (0x48C36B-0x48C3DA: each line's ends set to -1, its box marked to redraw), so
+  they're hidden until the post's first update makes them again (0x48C650's first pass, 0x48B700; round 630).
 
 **A post's death** (round 605): the post is the fence's child (0x48D945: 0x47D190 into the fence's +0x50, the post's
 +0x44 the fence), and the death message's explosion (0x48A28E-0x48A300) is fired by the parent's id, so the blast

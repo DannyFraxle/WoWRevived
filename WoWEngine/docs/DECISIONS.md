@@ -5,6 +5,514 @@ stuff like in these conversations we have here". What's settled in conversation,
 here: each decision, who made it and why, newest first. Ideas still to build go in TASKLIST.md; this file holds the
 answers. Each round adds what its conversation settled.
 
+## Round 656
+
+- **The owner: "Carry London river on"**, and while it was made: "just make sure things are still fairly random, there is just a nice place for the home bases to go". Settled:
+  - the Humans' home's river is the earth's own: the main stream through the home sector (the pixel of it most land
+    drains through), down to the sea and up its largest branch for twice the sector's breadth, marked on the earth's
+    river layer as the capital's river (flow 4); so its course is the earth's drainage, each earth's its own, and the
+    war map draws it where the battle maps carve it;
+  - every battle map its frame crosses (the home's and its neighbours') cuts it nine vertices wide after the land is
+    joined, so the roads bridge it; it meets the next map at their border as the earth's other rivers do;
+  - on the home's map it bends round the base (its course pushed out to the base's reach and a bank of it), so the
+    base has its place on one bank; a home with no earth under it (or no river) has round 654's own river;
+  - a new generator, `mapgen=12`, the new lines' default; `mapgen=1`-`11` make the same maps byte for byte (with no
+    earth under them 12's maps are 11's, pinned so);
+  - the Grampians' ring and the rest kept as they were: nothing more fixed than the homes' places.
+
+## Round 655
+
+- **The owner: "Switch the default"** (asked, with round 654's maps, whether to try `mapgen=11` in the game first or switch the
+  default now). Settled:
+  - the menus' battle maps are procedural (`lands=5`), matching the war map (`landmatch=1`, already its default),
+    for the Skirmish menu's battles and Multiverse earths alike; the remixed maps (`lands=1`-`4`) and the original's
+    (`lands=0`) stay a choice on the menus;
+  - a line without `lands=` still means the original's maps, and a line with `lands=4` still plays remixed maps, so
+    every seed, record, save and replay plays as it did;
+  - the menu's own kept line (the last choices) from before the switch has `lands=4` and no `mapgen=`; it takes the
+    new default once. The menu's line now always carries `mapgen=`, so remixed maps chosen again stay chosen;
+  - the menus' label is "procedural", no longer "procedural (experimental)";
+  - not done first: `mapgen=11` tried in the game, and the survey, match and arena measured again with it (no game
+    files this round); the owner chose to switch now.
+
+## Round 654
+
+- **The owner: "Hills and cliffs first"** (asked, with round 653's maps, whether to switch the default now or go after the originals'
+  big hills and cliffs first). Settled:
+  - a new generator, `mapgen=11`, the new lines' default; `mapgen=1`-`10` make the same maps byte for byte (their
+    hashes unchanged, version 11's pinned);
+  - two to four big hills a map (14-26 vertices across their foot on a map of 200, smaller on a small map; 70-120
+    high), on the highest of 60 places tried and clear of the ways in and the bases; each has a ragged outline and a
+    steep arc on one side, a scarp held through the slope limit, so the map has slopes of 6 and 7 again (no made map
+    had a cell over 4; the originals have 1.1%); the rest of every hill stays climbable;
+  - sea cliffs: land within two vertices of the open sea, where a noise says so (about half the coast), rises
+    30-120 straight from the water, held the same way; not by the ways in or the boats' ways;
+  - every road and building site is cleared of the held ground before the slope limit runs again, so nothing is
+    built on a cliff and every way in is still reachable;
+  - the default stays `lands=4`: the switch is the owner's.
+- **The owner: "I wanted to check we are making sure the HQs for each faction in the multiverses are rendered uniquely and such that they properly depict both the main bases of London and the Martians, the same way the original has a special stepped circle in the grampian mountains and the humans a big river"**; "I was thinking the circular pattern of the grampian mountains could be universal, but it
+  doesn't matter." Settled:
+  - the HQ itself was already the capital's own (London's 278, the Grampians' 830) on every home since round 625; on a
+    made earth the home now also takes the capital's own base plan (London's or the Grampians', the AI.ojd plan with
+    its HQ and the buildings round it), moved so its HQ is where the borrowed map's HQ stood and kept inside that
+    map's sites, each piece set on the ground;
+  - on a procedural map (`mapgen=11`) the Martians' home stands on a level plateau ringed by three steps 28 high
+    (the Grampians' stepped circle), and the Humans' home has a broad river winding past it on its widest side,
+    bridged where the roads cross (London's Thames); the circle stays the Martians' only, as the owner said it
+    doesn't matter;
+  - left: a river on the Human home's map doesn't run on to its neighbours' maps.
+- **The owner: "the original has a bug where if you manage to press a button or have a battle happen before the game over movie appears, you can continue the game after losing london ... this could be an option as well to add to all the games toggles, if losing the main base loses the game, add this. But I was wondering if that bug is still a thing in ours and if so we should prevent it."** Settled:
+  - it was still possible here: the ending waited behind any message box already up, and a battle could still be
+    fought from the war map meanwhile, whose report took its place; now the ending comes first, the queue of
+    messages cleared, and no battle or visit can start once the war is over (from the war map, a box's button or
+    the orders);
+  - an option, `[Modern] "Losing the capital ends the game"` (Modern Gameplay, on by default, as the original): off,
+    the war goes on after a home falls until a side holds no sector and has no units left; in network games it is a
+    match rule, the host's.
+
+## Round 653
+
+- **The owner: "Improve maps more"** (asked, with round 652's gallery, whether to switch the default now or improve
+  the maps further). Settled:
+  - a new generator, `mapgen=10`, the new lines' default; `mapgen=1`-`9` make the same maps byte for byte (their
+    hashes unchanged, version 10's pinned);
+  - measured first, against the 30 originals: their rock lies in outcrops (a median of 11 cells), their fields in a
+    few large farmlands (a median of about 1,000 cells, 0.05 pieces to 1,000 land cells), brown and meadow in few
+    pieces; mapgen 9's rock came in specks (a median of 4 cells, a quarter of it in pieces under 20), its fields in
+    pieces of about 90 (ten times as many), brown with 15% in specks. And their land: a third of it level (slope 0),
+    a twentieth steep (5-7); mapgen 9's a ninth level, nothing over 4;
+  - the classes tidied after they're laid: a piece of rock or the impassable under 8 cells, brown or meadow under
+    16, farmland (fields and ploughland together) under 150, becomes the land round it (the commonest of its
+    neighbours); a hole of grass, brown or meadow inside farmland under 150 becomes fields; the ways in and the towns'
+    ground left as they are. Fields' pieces now a median of about 200 cells, rock's 10, brown's 32;
+  - the land smoother: the hills in three octaves of noise (not five), a third of the fine detail, the heights through
+    a gentle curve (t^1.4) so the low ground lies flatter; level ground 16% from 11%. Tried and dropped: soft terraces
+    (they drew contour lines over every hillside) and a steeper slope limit (the limit is what keeps every cell
+    climbable for vehicles, so it stays); a curve of t^1.7 left a few maps flatter than any original (slope 0.4);
+  - the map's own rivers bend more (the meander's noise finer and stronger: the smoother land gave them fewer bends
+    to follow, and one ran ruler-straight); the earth's rivers wander up to four and a half vertices, not one and a
+    half, but not at the map's edges, where a neighbour's map carries them on;
+  - what is still unlike the originals: their few big hills with steep, shaded sides and cliffs by the sea; the
+    made maps' relief is the war map's, gentler and spread out. The default stays `lands=4`: the switch is the
+    owner's.
+
+## Round 652
+
+- **The owner: "Improve maps first"** (asked whether to switch the default to procedural maps now or first improve
+  the fields, crags and sea causeways the round 651 gallery showed). Settled:
+  - the improvements are a new generator, `mapgen=9`, the new lines' default; lines with `mapgen=1`-`8` make the same
+    maps byte for byte as before (the pinned hashes unchanged, version 9's added);
+  - what was wrong, measured: the battle map's cover changed kind every cell or two (a war map pixel is about half a
+    cell), so the ground came out mottled; the originals' land changes class between neighbouring cells 2-10 times
+    in 100, mapgen 8's 15-20; each original field is mostly one texel where the made fields painted the whole mix;
+    the rock was painted flat where the originals' stands on steep ridges (the shares were already alike, 3.1% and
+    3.6%); the necks to sea-side ways in were the shortest way, ruler-straight and 9 vertices wide throughout, ending
+    in a perfect circle;
+  - the fields: each field (blocks 14-22 x 10-16 cells, from 9-14 x 7-11) gets its own colour, three pixels in four
+    one texel of its look, the rest the look's mix; fields of one colour share their patches, so the CLS's patch
+    count goes down (LAND01 7.9 MB from 11.8 MB), and the looks are picked among the originals that have a fields
+    look (on the others the fields fell back to the grasses' colours);
+  - the patches: the earth's cover taken as the commonest kind within two cells; the grasses, meadow and brown in
+    patches 2.5 times as broad, the heath about twice; neighbouring cells now change class 7-13 times in 100;
+  - the crags: where the earth's cover is rock, ridges raised up to 80 (blurred over ten vertices so they rise from
+    a foot); the slope measure 2.1 from 1.9 (the originals 1.9, within their range);
+  - the causeways: the neck is the cheapest way through a noise of costs, so it wanders, 7-13 vertices wide along
+    it, and the headland round a way in is ragged (13-24 vertices out) rather than round;
+  - the default stays as it was (`lands=4`): the switch is still the owner's, asked again with the new gallery.
+
+## Round 651
+
+- **The owner: "Prepare phase 16"** (making procedural maps the default). Settled:
+  - prepared and measured, not switched: the default (`lands=5 landmatch=1` on the Multiverse menus) is the owner's
+    call once the gates are seen, so the menus still default to `lands=4`;
+  - the gates as the plan lists them, each measured: the survey on five earths (0x4F2A91C3, 0x13572468, 0x9E3779B9,
+    0x2468ACE0, 0xC0FFEE11) x 30 sectors: every measure but the sites within the 30 originals' range (1,500 of
+    1,500), the sites 92-94% usable where the originals' are 77% (the check asks 100%, so it marks them);
+  - the match measure, new (`procmap::MatchFrame`, in `--mapgen-check`): each map shrunk to its war map frame's
+    pixels, land against land; five earths: 88.5-92.2% of pixels agree (69-99% a map), the coastlines 27-59 px apart
+    on the average, relief correlated 0.69-0.81, 87% of the rivers leaving a frame met by water on the map's edge and
+    all but three of 1,711 roads by road;
+  - the map's water is "opened" by three cells before its coast is traced (a frame pixel is smaller than a cell, so
+    every river and pond on the map had counted as a coast); a map whose frame has no coast but the map has (or the
+    other way) is counted apart, not given a made-up distance;
+  - the arena: 36 battles, both sides the computer, 6,000 ticks, the same seeds on procedural (`lands=5`) and
+    original maps: 14 decided against 17, the same result on 29 seeds and the same side ahead on 34. Undecided
+    battles that end with a few units stranded at an edge happen on the originals too (8ZWT: one at the top edge on
+    both), so it's the battle AI's, not the maps'; the arena's table had missed battles that ended with a side at
+    three units or fewer (fixed);
+  - determinism on three platforms: the pinned hash test (`procmap: every generator's maps the same bits
+    everywhere`) runs on Windows, macOS and Linux when the owner pushes; here it passes on Linux (gcc and clang);
+  - the gallery: a dozen sectors painted as the game draws them, each original beside the procedural map of an
+    earth's same sector, for the owner's eye; what it shows: the procedural maps have no big field patchwork nor tall
+    crags as the originals do, and a way in from the sea gets a straight causeway with a round end (the neck that
+    keeps it reachable), the most artificial thing on them;
+  - left for the owner with the switch: whether the original-shaped earth (`shape=1`) defaults to Remixed instead
+    (the plan's open question).
+
+## Round 650
+
+- **The owner: "Start phase 14"** (speed, threads and caching). Settled:
+  - measured first (release build, 30 sectors of an earth): 0.45-2.3 s a map, 93% of it painting the ground's
+    patches (`WriteCls`), the rest under 0.15 s;
+  - so the painting is what's threaded: each row's patches made on its own thread, then kept once in the same order,
+    so the file is byte for byte the same on any number of cores (checked on all 30 sectors and on the pack for
+    WoW.exe, and pinned by the existing hash test); the largest map 0.72 s on four cores, 1.3 s on two (measured), 2.4 s on one: over the plan's two seconds only on a one-core machine;
+  - no setting: it uses the machine's cores (at most 16); the tests can ask for one or four;
+  - the map is still made behind the Briefing as before (the screen drawn first, then the map); the earth's layers
+    (rivers, towns, cover, railways) were already made once per earth and kept, and a sector's map once a session;
+  - no disk cache: the plan made it "off if the made time is short enough", and it is;
+  - the log says how long each map took, stage by stage.
+
+## Round 649
+
+- **The owner: "Finish phase 13"** (phase 13, editors and packaging). Settled:
+  - the pack for WoW.exe (the earth editor's Pack for the original game, `wowdump --package`) makes procedural maps
+    when the line says `lands=5`, as the game would: the line's generator (`mapgen=`) and sub-seeds (`sectorseed=`);
+    other lines pack the remixed maps as before, so nothing changes unless the line asks;
+  - each map keeps the original sector's size (WoW.exe's map grid and its entry points are the original's), its ways
+    in from the original's entry points, and the computer player's base sites from the game's own AI.ojd;
+  - its scenery is the made map's own (every sector gets a `dat\N.nsb`), as the original's would stand in the new
+    water and fields;
+  - the limits are checked as for the remixed pack (`BeyondTheOriginal`): a full pack made none, 146 MB of MAPS.WoW
+    against the original's 116 MB and the remixed 137 MB (no size limit found);
+  - dump as a mod needed nothing: the seed line it writes already carries `lands=5`, `mapgen=` and `sectorseed=`.
+
+## Round 648
+
+- **The owner: "Start phase 13"** (phase 13, editors and packaging). Settled:
+  - "Make this sector again" is a sub-seed per sector (`sectorseed=N:S`, S 1-999) mixed into that sector's own seed,
+    so the earth and the other sectors are untouched and the line still says everything (saves, replays, network);
+  - it's on the Skirmish menus' earth, where a double click already opens a sector's battle map: Alt and the wheel
+    over the sector, as Shift and Ctrl already step other choices there; the sector shows "#S". No new setting or row;
+  - only for procedural battle maps (`lands=5`): the remixed maps (1-4) have their own sector seeds and the plan's
+    item was for these;
+  - the battle map editor needed nothing: its ground and scenery edits are kept per save whatever made the map.
+
+## Round 647
+
+- **The owner: "not bad at all, I found a building on the railway so that is something to watch for but yes continue!"** (phase 2's railways). Settled:
+  - the building was an original or remixed map's own, left standing where the earth's railway (round 611's) was
+    laid over it; the procedural maps already kept their own off the track. Every battle map now clears buildings
+    within three cells of the bed and trees within a cell and a half as it loads, whatever made it; the map's own
+    buildings are scenery, so it changes no save or record;
+  - the earth lays the railways itself (`mapgen=8`): the same pairs `rails=` picked (`railways::Linked`), each from
+    one sector's chief place (its town, else its biggest) to the other's, A* over the earth's pixels: a pixel already
+    railway cheap, then the height's change (ten times), roads cheaper, a river dear (a bridge), never the sea;
+    smoothed so it bends rather than steps;
+  - the battle map takes the line through its frame as it is (world units, clipped 8 units in from the edges, a point
+    every 30 or less) in place of its own plan, so neighbours meet at the border; its own rules (bridges, embankments,
+    nothing on the track) as round 642's;
+  - the war map draws them on the same earths as the towns and cover, now whatever the Rivers setting (that had hidden
+    the towns and cover with rivers off); no new setting.
+
+## Round 646
+
+- **The owner: "Continue phase 2"** (phase 2's land cover). Settled:
+  - six kinds (grass, fields, heath, rock, woods, meadow) set by rank over the land rather than by thresholds, so
+    every earth has about the same shares whatever its heights: rock 5%, fields 16%, heath 10%, woods 12%; meadow
+    by water on low ground; grass the rest. Fields go round the towns and roads (round 645's), rock on the highest and
+    steepest, heath on the high ground left;
+  - the battle map keeps its own rules for what the earth can't say at its scale (the steepest cells crags anywhere,
+    a building's ground grass, the shore's sand and banks) and takes the kind from the earth for the rest; the first
+    try left almost half of a fields area as grass (blocks of about ten cells, one in four left out by chance), so one
+    in ten now;
+  - the fields' share was 20% at first, which put the made maps' fields at 12.6% against the originals' 9.4%: 16%;
+  - the war map shows it only on Layered war map 2 earths with such battle maps, as their rivers and towns; no new
+    setting.
+
+## Round 645
+
+- **The owner: "excellent work, repo updated, continue"** (phase 2's towns and roads). Settled:
+  - about three places a sector, spaced by the sector's mean size (so a battle map has a few whatever the earth's scale), the best a town where the sector has at least half the mean land, the rest villages (seven in ten) and farms; a place a fifth of its spacing inside its sector and off the shore;
+  - roads: each sector's shortest tree, then one road for each two sectors sharing a border, between their nearest places; A* over the war map's pixels, a road laid before costing little so later ones share it, a river crossing dear and the shore dearer (the first try ran half the roads round the coasts);
+  - a battle map's settlements are the earth's places on it, each laid within ten cells of its place by the same flat-ground rule as before; a map makes none of its own (its count follows the earth);
+  - the war map draws them only on Layered war map 2 earths with such battle maps; no new setting.
+
+## Round 644
+
+- **The owner: "yes move on to the procedural work next finish it up"** (phase 2, the earth's layers, begun with its rivers). Settled:
+  - one river layer for both views: the war map's own drainage (round 525's, the hollows filled), each river pixel's way down kept, so a battle map draws a river as a line of reaches rather than a staircase of pixels;
+  - the battle maps' rivers don't hang on a setting (a seed line must make the same map everywhere): they need a sixth of a sector's land on the average to drain through them, found by trying a 12-sector earth (a fixed 3000 gave ten or more a map, half a sector's land left most maps without), so a map has a river or two whatever the earth's size;
+  - with the earth under it, a map has the earth's rivers and none of its own (a river on a battle map but not on the war map would contradict it); without Match the war map, its own as before;
+  - its banks fall to the water over seven vertices (a river cut straight down made the slopes steeper than any original's);
+  - the war map draws the same rivers on such an earth when `[Modern] "Rivers on made earths"` is 0 (no new setting); a number there still draws its own.
+
+## Round 643
+
+- **The owner: "yes move on to the procedural work next finish it up, it must just be a one off or user error"** (the second half about a player's missing SDL3.dll: the release zip has it beside the programs; nothing changed for it). Settled:
+  - `--mapgen-check` judges a made map by the 30 originals' range for each measure, widened by a tenth; the averages printed beside it are what tuning aims at;
+  - a build site counts as usable by the game's own test (`Landscape::CanBuildAt`); the originals manage 77%, so the made maps are held to doing better, not to 100% (sites at a map's edge or in the war map's sea are moved in play by `FitSite`);
+  - the generator becomes `mapgen=4` for the bases' ground and the woods' density; 1-3 keep their maps, each pinned by hash in the tests;
+  - the network check takes in the land's hash, but `BattleMap::Checksum` doesn't change, so kept records and replays still agree.
+
+## Round 642
+
+- **The owner: "work through each one bye one until done"** (after round 641 named four: the causeway, railways, walls and fences, docks). Settled:
+  - the generator becomes `mapgen=3`; everything new is under it, and `mapgen=2` is checked to make round 641's maps byte for byte;
+  - a way in is first given a headland of coast, then a broad neck if still apart; a boats' way in is kept open where a neck would cross it;
+  - the procedural map takes the railways from the battle map's own plan (`railways::PlanFromPlaces`), so the two always agree; the battle map still lays the track;
+  - walls and fences are left out: the originals place none as scenery, only as the players' defences;
+  - docks go on the sea only (water joined to the map's edge, a third of the cells within 10 of the shore wet), within 20 cells of the town, 30 cells or more apart (a lake gave a town and a village two sets of docks side by side), cranes and dockyards at the originals' measured distances (`wowdump --mapgen-buildings`' new water column).
+
+## Round 641
+
+- **The owner: "keep going with the next phases, villages and roads, buildings could all be procedurally done rather than copied from the originals".** Settled while building phase 8:
+  - nothing is copied from the originals' towns: only each building type's measures (its model's footprint, how far the originals stand it from a road and from its neighbours, `wowdump --mapgen-buildings`) go into the rules;
+  - the settlements are a new generator, `mapgen=2`; `mapgen=1` keeps round 640's rules (the test pins its map), so a line played before makes the same land;
+  - buildings stand off the streets by their own footprint and never on the ways in or the bases' sites, so units keep their roads and the AI its build sites; a town's lots are paved as the originals' are;
+  - a road over water gets a bridge (the original types, 445 and 446 in towns) when the crossing is 2-14 cells with a bank at each end, else a ford as before.
+
+## Round 640
+
+- **The owner: "lay out a long task list and work through as many phases as you can".** Settled while building the first pass of docs/PROCEDURAL-MAPS.md:
+  - a procedural map keeps the borrowed sector's map size and its bases' build sites for now (phase 3's own sizes and phase 11's own sites come later), so the AI's tables stay right;
+  - with landmatch, the ways in come from the war map (the edge facing each neighbour, at land for land units and at sea for boats), not the borrowed map's table, so units don't arrive on causeways out into a sea the borrowed map hadn't;
+  - each map is painted with one of the 30 originals' measured looks, picked by the seed; the looks are measured from the player's own game when the table is made again (`wowdump --mapgen-survey`), and the table in the code was made from the English CD's maps;
+  - the generator is pinned by a test: changing what it makes means raising `mapgen=` (procmap::Version) and keeping the old rules for old lines (phase 15);
+  - the menus' default stays `lands=4` until phase 16, as round 639 settled.
+
+## Round 639
+
+- **The owner: "lay out a long and detailed plan to making accurate battlemap procedural generation so that with the multiverse we have another default toggle option that allows the warmap and battlemap to generate to match and look alike, but also have fully procedural battlemaps versus what we have now which is a remix of the original maps, which can be carried forward as that toggle, but procedural would be default."** The plan is docs/PROCEDURAL-MAPS.md. Settled as the plan's settings (built from its phase 0 on):
+  - three choices on one Battle maps row for a Multiverse earth: Procedural (`lands=5`), Remixed (today's `lands=1`-`4`, kept as they are), Original (`lands=0`);
+  - with Procedural, "Match the war map" (`landmatch=1`, the default): the war map and every battle map are made from one set of earth layers (relief, coast, rivers, land cover, towns, roads, railways), so a sector looks like its patch of the war map and neighbours agree at their borders; Off makes free procedural maps;
+  - `mapgen=` records the generator's version, so improving it later doesn't move a saved game's hills;
+  - a line without `lands=` still means the original's maps, and the plain campaigns keep the disc maps;
+  - Procedural becomes the menus' default when the plan's phase 16 checks pass. Until then it's marked experimental, and Remixed (`lands=4`) stays the default, as round 613 settled.
+
+## Round 638
+
+- **Darth1138: "When I place standard buildings down, they are shown as properly unbuilt, with only the base of the building there. However, with defences, they are shown as completely built, just unable to fire until they are 'built' by the digging mechanism/sappers lorry"; the owner: "Which I believe is the case as I encountered a turret spawning complete and still able to face enemies but unable to shoot."** The engine kept the original's rule that an emplacement not yet built has no
+  guns, but only the guns: its turret stayed, drawn whole and aiming. **Settled**: as in the original (0x48F7C0, +0x3C
+  0: no children), an unfinished emplacement starts with no turret, guns or parts, only its base model; finished on
+  the war map, it comes into the next battle whole. Construction doesn't advance during a battle (the war map's
+  clock stands still), so nothing has to be added back mid-battle. Checked by the build, the checks and the log line;
+  an unfinished defence wasn't staged on screen headlessly.
+
+## Round 637
+
+- **Darth1138: "Okay, now the opposite problem has happened with this new update. Whenever I take a enemy sector, it reports that the 'enemy' attack has been repelled. It does correctly state when a controlled sector has been lost"** Round 626's fix read `owner[]` as the side that held the sector, but round 618's
+  SectorDecided had already given it to the battle's winner: a won attack's holder was the attacker, so the report
+  read "held". **Settled**: WarMap keeps the holder from before SectorDecided (decidedSector / decidedFrom) for the
+  battle's report; the log names the result. Checked by reasoning and the log; a headless test through the
+  atchooo cheat doesn't reach it (the cheat takes the other side's war map objects too, so no battle is reported).
+- **Darth1138: "Also, defenses are placed prebuilt instead of their unconstructed bases"** Not reproduced or
+  understood yet (the owner: "I don't know quite what they mean by defenses being placed prebuilt"); asked for a
+  picture and the log. The battle map starts a construction at its progress (0x48E9D0: health and parts by
+  progress); nothing in rounds 605-636 changed that.
+- **bowenwxm: "My games don't appear to be saving, just put an hour into my first "proper" playthrough and come back to it and it's not in my saves folder or available in the menu."; the owner: "lets check a few things such as ensuring that it auto-saves when exiting a battlemap, like the original does".** Checked: the engine saves the campaign in its slot on the way back from every
+  battle (update 265), on Quit, on Main Menu, and as a campaign starts. Found: closing the window saved nothing,
+  and a failed write was only in the log. **Settled**: FrontEnd::SaveOnClose (outside a battle) and the war map's
+  SaveFailed message. Asked of the player: where the game is installed, how it was left, and the log.
+
+## Round 636
+
+- **The owner: "can you update release notes md accordingly for the next release, version numbers and all, look around and do one last tidy up as well for any documentation that might still be on the previous version number etc".**
+- **Settled**: the release is v0.3.5 (the version CMakeLists.txt has had since round 605), its notes what's new since
+  v0.3.4 (updates 605 to 635), grouped for players: every key changeable, players' reports fixed against the original,
+  new options, railways and stations, the Matter Transfer Station, network matches, made earths, the original game
+  from the launcher, smaller fixes. The steps are RELEASE-STEPS.md's, version numbers moved on by one.
+- **Kept as they were**: the history (PATCHNOTES' older entries, DECISIONS, FINAL, HANDOFF's past rounds, the v0.3.3
+  trailer's files, V034-PLAN.md) names the versions of its time; test records keep the version they were recorded
+  with. SIEVE-PROJECTS.md's version row is left for its own round: that file is changed in Potentia first and copied.
+
+## Round 635
+
+- **The owner: "while I was moving the warmaps minimap around a notification popped about a battle and I got stuck between a notification and moving around on the minimap, the notification should take priority and the moving around on the minimap be released"; "I am no longer holding down the mouse button but it is as if I were still holding the warmap minimap because the notification took place while I was dragging around the minimap".**
+- **Why it stuck**: the box is modal and answers the button alone, so the release that ends a mini-map drag
+  (`dragging`) went to the box and the drag stayed on; OnMouseMove kept centring the view on the mouse.
+- **Settled**: the box takes priority, as the owner asked. Whatever the button held is let go as the box opens
+  (WarMap::ReleaseHolds: the mini-map, the speed slider without turning time on, the Research button, a pressed
+  counter, the rubber band, the editor's carried counters), and the mouse moves nothing under a box or an information
+  page. The battle map's end box lets go of its minimap drag and selection box the same way. No setting: a stuck drag
+  is a fault, not a choice.
+
+## Round 634
+
+- **The owner: "did we also look at the auto resolve, apparently 2 ironclads in human vs human lost against a truck which shouldnt happen, how does auto resolve in battles work out strength etc"**
+- **How it worked**: Auto Resolve (the engine's own, update 270; the original has no such button) ended the battle
+  with its losses so far, then gave the sector to the side with more battle units left (`CrewOf`: an object's BMOL
+  count), the holder on a tie. That was a stand-in from before battles could be fought (TASKS.md, "more men wins").
+  An ironclad is one battle unit; a lorry object five, so one lorry group beat two ironclads.
+- **What it is now**: the original's own strength, 0x441E70 (`ObjectStrength`), which its war map AI uses to weigh
+  every attack (docs/WARMAP.md): battle units times the type's AI.ojd weight. Summed over each side's units and
+  constructions there (the AI counts defences, class 7, as what it would meet; factories and resource buildings
+  weigh 0). The weights are the game's designers' figures, so a mod's AI.ojd changes Auto Resolve with the AI. The
+  [Tweak] multiplier scales both sides alike, so it doesn't change who wins. Equal strength: the head count, then the
+  holder. `WarMap::ResolveWinner`.
+- **Not a simulation**: it doesn't play the battle out. The weights put two first-mark ironclads (374) a little under a
+  full group of five top-mark lorries (385); against a first-mark lorry group (155) or a construction vehicle (25-35)
+  they win clearly. If the closest pairings should be measured, the arena can play them (TASKLIST).
+- No settings rows: the rule changed in place (Auto Resolve is an engine option already, [Modern]-free).
+- **The owner: "when I press M and it brings up the larger minimap, the red and yellow dots that represent the units and buildings are in the top left of the screen but before they were in the centre of the map".** The dots (0x8077, 0x4A1D80) keep x and y in a byte, as the original does; round 463's large
+  map worked them out at its drawn size, so past 255 pixels they wrapped round into the top left. They're worked out
+  in the picture's own pixels again (the original's) and scaled as drawn; the small minimap is unchanged.
+- **The owner: "the minimaps also look terrible because they are low res but that is a separate issue, we could look at rerendering the minimaps via the terrain or an overhead render or something in the future as a modern option".** Noted for later as a Modern option (TASKLIST M28): the minimap drawn again from the battle map's
+  own ground (its terrain, as the 3D view has it) or an overhead render, at the size it's shown, instead of the
+  game's small hmin / mmin pictures scaled up.
+
+## Round 633
+
+- **The owner: "everything should always be rebindable because of accessibility generally"** (after round 632, which listed Escape, Ctrl and a digit, the drawing's Ctrl+Z / Ctrl+Y and the
+  earth editor's own screen as still fixed).
+- **One layer under everything, rather than an action for every key of every screen.** There are hundreds of keys
+  across the editors, menus and text fields; a row per action for each would be thousands of rows and miss the next
+  key added. "Every key" moves the key itself as it arrives (main.cpp, before the Alt+Enter, Pause and Escape checks
+  and before recording), so whatever reads it, now or later, gets the moved key. The per-screen pages stay for moving
+  one screen's action without moving the key everywhere; they apply after it.
+- **The same rule as every other Keys page**: a key set on a row acts as the row's key; the row's own key does
+  nothing unless set on another row (so a swap is two rows). An empty row is the key itself.
+- **Modifiers**: the game reads Ctrl, Shift and Alt as a state (SDL_GetModState) in some fifty places; moving the key
+  sets or clears that state as the moved key goes down and up, so none of them needed changing.
+- **Left click and Right click** are rows a key can be set on (a key that clicks), for players who can't use a mouse's
+  buttons; the mouse's own left and right buttons can't be moved (a row is chosen by clicking it).
+- **The signs' rows are named in words** (`Key Equals`, `Key Semicolon`, `Key Left Bracket`): `=` and `;` in a name break
+  the ini (the settings tests caught it). The rows show the sign itself.
+- **What isn't moved**: typed text (names, the text editor) stays as typed, since a letter moved for play shouldn't
+  change what's written; Escape while a Keys row waits for its key cancels as the real Escape, so a moved Escape can
+  never lock the menu. Recordings keep the moved key, so a replay plays the same on any keyboard.
+- **Script words** hold:<key> and let:<key> (SDL's key names) press and let go a key as a player would, through Every
+  key and the held keys, so walking on a moved key could be checked: J for "Walk forward" walked; K set as W walked
+  and W did nothing; F1 set as Escape left walking as Escape does, and Escape did nothing.
+
+## Round 632
+
+- **The owner: "go ahead with round 632"; earlier: "in the long run every key should be rebindable".**
+- **Walk about's keys are a group of their own**, not the battle map's: while walking, the battle map's bindings
+  don't apply (W walks, it doesn't pick anything), except its walk about (F8), hide the HUD (F9) and keep a favourite
+  (F12) rows, so walk about can be left with whatever key opens it. Held keys (walking, turning, rising) are read each
+  update from the key bound to the action (`FrontEnd::WalkKeyHeld`), so a mouse button bound to one is held as well;
+  a game pad's button isn't read as held (it reaches the game as a press only).
+- **The arrows, comma and full stop have rows of their own** ("Walk forward 2" and so on) though they repeat W, S, A
+  and D while walking: from above and riding they do other things (pan, camera), so one key can't stand for both.
+- **The earth drawing's keys** are a group; Ctrl with a key is never translated there, so Ctrl+Z and Ctrl+Y stay.
+- **Not moved, and why**: Escape (leaving any screen must always work), Ctrl + a digit (the digit is the battle's
+  group, the keys a pair), Shift and Ctrl as modifiers in walk about, and the earth editor's main screen (its keys
+  step its rows' settings, a menu rather than actions). All are listed on the Keys pages' last page.
+- **Checked in a skirmish battle** with "Battle walk about"=K: K opened walk about and closed it, F8 (freed) did
+  neither, and V while walking switched to the view from above. Held keys can't be held from a key script, so walking
+  on a moved key is in TESTING.md.
+- No [Main], [Tweak] or [Debug] rows: the 49 new rows are in [Keys], outside the replay rules fingerprint.
+
+## Round 631
+
+- **The owner: "go ahead with round 631"; "also could you make sure all the speed 0-9 keys are rebindable when you do
+  the rebinds, plus could you check the time as the user says they think it might run slower or different to the
+  original, though I am not sure so compare the original time routines and all the ways the new time routine might
+  engage and see what is what while you are in there".**
+- **The clock was slower.** 0x4BA470, read float by float, is 0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 16; the engine had
+  0-10 since the clock was first written, so slider positions 5-10 (keys 5-9 and 0) ran at 5/6 down to 10/16 of the
+  game's. Fixed to the game's table. The step is divided by "Game Frequency" (dword_4B84C8, 0x41F640's `fild`), not
+  30, so a changed frequency keeps the hours a second as the game does. The rest matches: the Advance time hour in
+  place of the step (+0x30), the keys (0x41A450: 1-9, 0 for 10, refused while a sector holds both sides), every "off"
+  setting speed 0, the update's 33 ms (30.3 a second, 0x401CAA), and the network flag's position 10 when both are on
+  (the engine's "Speed control" 0). The network "Constant speed" stays a slider step (5 by default), so it's now that
+  step's real speed, 6 hours a second.
+- **The speed keys.** Already on the Keys pages since round 629 ("War map speed 1"-"10", 0 the tenth); checked with a
+  key moved (F9 for speed 7: F9 gave 7, the 7 key nothing). There is no speed-0 key in the game; Backspace ("War
+  map stop time") stops the clock and is rebindable.
+- **War map zoom** as the battle's: the map's view drawn at its size and scaled to the picture, the panels laid on at
+  the HUD scale. Its reset is Z, as R is the research screen on the war map. [Modern] "War map zoom" on by default
+  as "Battle zoom" is: nothing changes until a zoom key or the wheel is used, and neither did anything on the war map
+  in play before. It isn't on the Modern Options menu, whose two columns are full; the ini and the Keys pages have it.
+
+## Round 630
+
+- **The owner: "we will also need to do the hiding of the wires after all of this"; "go ahead with round 630".** The
+  game's post start (0x48BE30) builds the lines and, with dword_59E174 (the Power Plants started) at 0, sets every
+  line's ends to -1; the first update (0x48C650, +0xE8 bit 3 clear) builds them again. A building's progress is fixed
+  for a battle, so posts are only wired at their start (LayFence); the engine marks the post (Unit::wiresHidden) there
+  and clears it at the post's first power update. It's draw only, so not in the checksum and the records hold.
+
+## Round 629
+
+- **The owner: "go ahead with round 629"; "we will also need to do the hiding of the wires after all of this".** Round
+  629 is the options; the wires' hiding (round 628's one provisional point) is round 630.
+- **Where the options went.** Lock the mouse and smooth key scrolling are about scrolling, so they sit under Scroll
+  Speed in Display Settings rather than on Modern Options, whose two columns are full. Both are [Modern] and off by
+  default, so play is the original's until they're turned on. Lock the mouse has three steps (off, on the maps,
+  always): on the maps only, so the menus and other windows stay easy to reach.
+- **"Every key should be rebindable ... I don't know how much room there is for extra speed honestly, it sounds like
+  that might be overkill".** No extra speeds; the war map's ten clock speeds became [Keys] actions, so they're on the
+  Keys pages. The battle map's digits are the selection groups (Ctrl + digit), which stay as they are; the walk
+  about's keys and the editors' fixed keys are next in line.
+- **Original Options.** Seven of the original's registry values (the owner's example, the no-build border, among
+  them), each a slider round the original's value with its default in the tool tip, and a reset. The [Tweak] rows
+  are the game's rules (the replay fingerprint), so they're hidden in a network game, where the host's count; the
+  war map takes its limits at once, a battle its values as it starts. No settings rows were added to [Main],
+  [Tweak] or [Debug].
+
+## Round 628
+
+- **Another player's eight notes, taken one by one.** The owner: "1 retreat is done via the arrows around the
+  battlemap when in a battle", "2 needs fixing", "3 are worthwhile additional options", "4 is already covered in the
+  ini as another user reminded the, but perhaps exposing that option somewhere other than the ini would make sense,
+  perhaps we add and expose an Original Options under Modern Gameplay that reveals some of the useful original
+  registry settings that are now .ini settings", "5 worthwhile adding a zoom there as well", "6 in the long run every
+  key should be rebindable, though I don't know how much room there is for extra speed honestly, it sounds like that
+  might be overkill if I am honest", "7 fixing this is also worthwhile", "8 that definitely needs fixing then".
+  So round 628 does the faithful fixes (1, 2, 7, 8, and the battle map's Scroll Speed found on the way); round 629
+  the options (mouse lock, smooth key scrolling, rebindable keys starting with the speed keys, no extra speeds,
+  Original Options); war map zoom later.
+- **1, retreat.** The original has both the arrows and a Retreat item on the right-click menu (0x4217E0 moves the
+  counters: the player's by a war map route, the computer's directly). The engine's counters didn't follow every
+  retreated group; now every group that left alive is moved, also when the battle ends with one side empty. The
+  menu's Retreat shows only with both sides present (0x43D010), and the arrow tooltip (0x487580) is back.
+- **2, destinations.** The original places a vehicle that was still on its way at its route's last node
+  (0x490F10 keeps it as the target; 0x4222C0 places it there). The engine keeps the goal for the session,
+  dropped if the counter is placed again or moves to another sector; in a network game it goes with the places.
+- **8, the Power Plant.** Its only use in the original is the electric fences' power check (0x48C650). The engine
+  follows it with the game's random stream for parity; the one update's blank wires when a fence is laid with no
+  plant isn't reproduced (provisional, noted in BATTLEMAP.md).
+- **7, the resource bars.** The original's click (0x8113) sets the shown kind; WARMAP.md had said it wasn't needed,
+  which was wrong.
+
+## Round 627
+
+- **The owner: "My thinking is just strip that ini option altogether, heck its one day a year, it doesnt need to be an ini option. So make sure the ini gets updated on a reinstall etc as well."** The setting had been off by default since round 424, so the touches it guarded reached
+  almost nobody, and an old ini would keep its 0 even if the default changed. So the row is removed from the
+  settings table rather than defaulted on, and a short list of retired settings (settingstable::Retired) is
+  taken out of every ini the engine documents: at each start, on an install or reinstall (DocumentSettings) and
+  on Restore Defaults; presets skip a retired name. A retired name is listed there for good, so a copy of an old
+  ini dropped in later is cleaned too. [Modern] is outside the replay rules, so no record changes. README and the
+  FAQ say only that a small touch shows on certain days, so the days stay a surprise.
+
+## Round 626
+
+- **The owner: "Losing the capital is losing the game I believe, so we also need to check and match that behaviour in such a way that it matches the original game behaviour." "I am fairly certain losing London loses the game, I am not sure if the same is the case for the Grampian mountains but I would imagine it is."** The original game (0x4212A0, with the battle's result) ends the war when either home is
+  taken in battle: the Martians winning at London (30) is the Humans' defeat, and the Humans winning at sector 3
+  (the Grampians) is the Martians' defeat. Both capitals count, as the owner thought. Losing your own home's
+  command building with no battle on is a defeat too (byte_4E9B94). The engine already ended the war for both homes
+  (WarMap::EndsCampaign, by the earth's homes since round 511), but the ending's code still tested the numbers 30
+  and 3, so a win on moved homes or a made earth played DEFEAT. That is now by the earth's homes, as are the capital
+  invasion sound and the war map AI's capital weights. On the original earth nothing changes.
+- **A player's report (Darth1138): "Another thing I noticed that I think is a bug: the voice or whatever whenever an attack fails never says that the attack was repelled. Instead, they act as if the sector has been 'lost'"** The owner: "That is the voice over sound that appears with the popup message box at the bottom of the screen after winning or losing a battle. This is definitely worth fixing as well." The original's announcement (0x41AED0) compares the
+  report's winner (+0x68) with its +0x6C: different, the sector changed hands (0x13C "Attack successful" for the
+  player, 0x140 "Sector lost"); the same, it didn't (0x13D "Invaders repelled" when the player won, 0x13F "Attack
+  failed"). The four lines are VOX G82, G81, G84 and G83A, the four boxes 0x49A-0x49D. The engine had +0x6C as
+  the beaten side, never equal to the winner, so only the first two ever played. +0x6C is now the side holding the
+  sector as the battle began (the meaning the battle map's box already used), and the voice matches the box.
+- **An undefended capital walked into isn't a defeat**, as in the original: 0x41AB00 clears an undefended sector's
+  objects (UndefendedSectorLost) without testing for a home. It is left as the game has it; ending the war there
+  too would be a Modern option if wanted.
+
+## Round 625
+
+- **A player's report: "One thing of note is that the battlemap which in the OG game contains the capital sector (London/Grampian Mountains) somehow prevents me from building anything like a Command Post when unoccupied."** The owner: "Something to look at, my guess is that the base game rules prevent building it and as such any map that places it in any other state forbids it." The owner's guess is right: the game asks for London's Parliament
+  (0x116) in sector 30 and the Martian Base (0x33E) in sector 3 (0x43C990, 0x45F970), and neither can be built by
+  anything. The engine had asked by the battle map a sector borrows, so every sector on a made earth (or the original's
+  with moved homes) fighting on those two maps was stuck. **The capital's form belongs to the side's own home**
+  (warmap::CommandBuilding: the earth's Human or Martian home), everywhere else the Command Post or Communications
+  Centre; the same rule says what counts as the command building (and a capital's form standing on its own map, as a made
+  earth put them before). On the original earth both give exactly what the game does (a Communications Centre in
+  sector 3 is still not the Martians' command building; a first try that counted either form anywhere changed a
+  replay record, so it was narrowed), so no option was added.
+- **The original's own capitals stay as the game has them.** A side that loses its home on the original earth still
+  can't build a command post there (only the capital's building is asked for, and nothing builds it), as in the
+  original; that's a rule of the game, not this bug. Offering a Command Post there would be a Modern option if wanted.
+- **A battle in a home sector forfeits by the earth's homes**, not by the numbers 30 and 3, so a made earth's sector 30
+  is an ordinary sector.
+
 ## Round 624
 
 - **The owner: "go ahead with N5 and then make sure the task list is kept up to date and check over all of the documentation accordingly as well, including the main readme section 15".** The password first (TASKLIST N5, the owner's words of round 613: "we should add a password field to the network campaign mode, it should be starred out when typing with the V key noted for viewing the password or hiding it in the tooltip for that field, it should be optional to have a password of course, this would be for general protection, functionality and for when we have multiplayer fully tested and working with more than 2 players to a battlemap").

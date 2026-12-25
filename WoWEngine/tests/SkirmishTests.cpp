@@ -4,6 +4,7 @@
 #include "warmap/Carrying.h"
 #include "Test.h"
 #include "core/Skirmish.h"
+#include "core/ProcMap.h"
 #include "core/Deployment.h"
 
 #include <algorithm>
@@ -654,4 +655,74 @@ TEST("rails: a made earth's railways in the seed line (round 611)")
     REQUIRE(plain.has_value());
     CHECK_EQ(plain->rails, 0);
     CHECK(wow::skirmish::Describe(*plain).find("rails") == std::string::npos);
+}
+
+// (round 640, docs/PROCEDURAL-MAPS.md) lands=5: the generator's version written with it (so the line plays the same
+// once the generator changes), landmatch= only when off (1 its default), both read back
+TEST("seed line: lands=5 with mapgen= and landmatch= (round 640)")
+{
+    auto b = wow::skirmish::Parse("v1 seed=ABCDEF kind=battle sector=22 lands=5");
+    CHECK(b.has_value());
+    if (!b) return;
+    CHECK_EQ(b->lands, 5);
+    CHECK_EQ(b->landMatch, 1);
+    const std::string line = wow::skirmish::Describe(*b);
+    CHECK(line.find(" lands=5") != std::string::npos);
+    CHECK(line.find(" mapgen=" + std::to_string(wow::procmap::Version)) != std::string::npos);   // (round 641: the current generator)
+    auto m = wow::skirmish::Parse("v3 seed=ABCDEF kind=multiverse sectors=8 lands=5 landmatch=0 mapgen=1");
+    CHECK(m.has_value());
+    if (!m) return;
+    CHECK_EQ(m->landMatch, 0);
+    CHECK_EQ(m->mapGen, 1);
+    const std::string ml = wow::skirmish::Describe(*m);
+    CHECK(ml.find(" landmatch=0") != std::string::npos);
+    CHECK(ml.find(" mapgen=1") != std::string::npos);
+    auto old = wow::skirmish::Parse("v3 seed=ABCDEF kind=multiverse sectors=8 lands=4");
+    CHECK(old && wow::skirmish::Describe(*old).find("mapgen") == std::string::npos);   // the lines before as they were
+}
+
+// (round 655, the owner: "Switch the default") procedural battle maps the menus' default; the menu's own line carries
+// mapgen= whatever its battle maps, so a line kept from before (lands=4, no mapgen=) is told from the remixed maps
+// chosen since; a record's line (not the menu's) as before
+TEST("seed line: procedural battle maps the default; the menu's line marked (round 655)")
+{
+    CHECK_EQ(wow::skirmish::DefaultLands, wow::skirmish::ProceduralLands);
+    CHECK_EQ(wow::skirmish::OldDefaultLands, 4);
+    auto four = wow::skirmish::Parse("v3 seed=ABCDEF kind=multiverse sectors=8 lands=4");
+    CHECK(four.has_value());
+    if (!four) return;
+    CHECK(wow::skirmish::Describe(*four, true).find(" mapgen=") != std::string::npos);
+    CHECK(wow::skirmish::Describe(*four).find(" mapgen=") == std::string::npos);
+    auto battle = wow::skirmish::Parse("v2 seed=ABCDEF kind=battle lands=4");
+    CHECK(battle && wow::skirmish::Describe(*battle, true).find(" mapgen=") != std::string::npos);
+    auto back = wow::skirmish::Parse(wow::skirmish::Describe(*four, true));
+    CHECK(back && back->lands == 4);
+}
+
+// (round 648, docs/PROCEDURAL-MAPS.md phase 13, "Make this sector again") sectorseed=: read, cleaned and written back in
+// the sectors' order, only on a made earth with procedural battle maps; a sector's sub-seed changes its map's seed and
+// no other's, and 0 leaves it as it was
+TEST("seed line: sectorseed= makes one procedural sector's map again (round 648)")
+{
+    auto m = wow::skirmish::Parse("v3 seed=ABCDEF kind=multiverse sectors=8 lands=5 sectorseed=7:15,3:2,99:4,5:0,6:1000");
+    CHECK(m.has_value());
+    if (!m) return;
+    CHECK_EQ(m->sectorSeeds, std::string("3:2,7:15"));
+    CHECK_EQ(wow::skirmish::SectorSubSeed(*m, 3), 2);
+    CHECK_EQ(wow::skirmish::SectorSubSeed(*m, 7), 15);
+    CHECK_EQ(wow::skirmish::SectorSubSeed(*m, 4), 0);
+    const std::string line = wow::skirmish::Describe(*m);
+    CHECK(line.find(" sectorseed=3:2,7:15") != std::string::npos);
+    auto back = wow::skirmish::Parse(line);
+    CHECK(back && back->sectorSeeds == m->sectorSeeds);
+    // not written on an earth whose battle maps aren't procedural
+    auto four = wow::skirmish::Parse("v3 seed=ABCDEF kind=multiverse sectors=8 lands=4 sectorseed=3:2");
+    CHECK(four && wow::skirmish::Describe(*four).find("sectorseed") == std::string::npos);
+    // the seeds: 0 as before, each sub-seed its own, the same every time
+    const uint64_t base = 0x123456789ABCDEFull;
+    CHECK_EQ(wow::skirmish::WithSubSeed(base, 0), base);
+    CHECK(wow::skirmish::WithSubSeed(base, 1) != base);
+    CHECK(wow::skirmish::WithSubSeed(base, 1) != wow::skirmish::WithSubSeed(base, 2));
+    CHECK_EQ(wow::skirmish::WithSubSeed(base, 2), wow::skirmish::WithSubSeed(base, 2));
+    CHECK_EQ(wow::skirmish::SectorSeedsText(wow::skirmish::ParseSectorSeeds("2:5,2:0")), std::string(""));
 }

@@ -154,14 +154,19 @@ namespace wow
         void Update() override;
         void Draw(Canvas& canvas) const override;
         std::optional<Command> OnKey(int sdlKey) override;
+        bool ScrollBy(int dx, int dy) override { cameraX += dx; cameraY += dy; Clamp(); return true; }     // (round 629)
         std::optional<Command> OnMouseButton(int x, int y, bool down) override;
         std::optional<Command> OnRightButton(int x, int y, bool down) override;
         void SetQuickCancelTimeout(int ticks) { quickCancelTimeout = ticks; }
+        // (round 631) [Main] "Game Frequency" (dword_4B84C8): the clock's hours a second are spread over its updates
+        void SetGameFrequency(int f) { gameFrequency = std::max(1, f); }
         // (round 533, V034-PLAN.md 3.2c, [Modern] "Martian map weather moving") thin cloud drifting over a made earth's
         // sea on the Martians' map as it's shown, `strength` 1 as the painted weather's own (0 none), from `seed`
         void SetMovingWeather(double strength, uint32_t seed) { movingWeather = strength; movingWeatherSeed = seed; weatherTexture.clear(); }
         void SetViewSize(int width, int height);    // MODERN FIX: the view at the view size (docs/MODERN.md "Resolution")
         int PictureW() const { return viewW; }
+        // (round 631) + and - are the editor's group size while it has units picked
+        bool GroupKeysTaken() const { return editing && !match && !selection.empty(); }
         // MODERN: the panels' space (the view's size over the HUD scale)
         void SetHudSize(int w, int h);
         // (round 502, [Modern] "HUD layout", V034-PLAN.md 2.9) 1 mirrored, 2 flipped, 3 both: where the panel, the
@@ -461,10 +466,18 @@ namespace wow
         // a battle unit's health (+0xC4) put back in its war map object as a battle leaves it
         void SetUnitHealth(int ref, int slot, int health);
         void SetUnitPlace(int ref, int slot, float x, float y);   // (update 302) where the battle left it
+        // (round 628) where it was still going (its route's end, BattleGroup::goals), kept with the place it's for;
+        // a place set again without one clears it
+        void SetUnitGoal(int ref, int slot, float x, float y);
+        void RetreatsGo(int sector, const std::vector<std::pair<int, int>>* retreated);   // (round 628) 0x4217E0
         void RemoveBattleUnits(const std::vector<std::pair<int, int>>& dead); // (object, slot) of each vehicle destroyed
         int battleDead[2] = { 0, 0 };    // vehicles destroyed in the battle just fought, the player's and the other side's
         void SetStatusStrip(bool on) { statusStrip = on; }   // [Modern] "War map status strip"
         void SetUnlimitedBuilding(bool on) { unlimitedBuilding = on; }   // [Modern] "Unlimited building"
+        // (round 654) [Modern] "Losing the home ends the game": 1 (the original's) a side's home taken is the end; 0
+        // the war goes on, and ends when a side holds no sector
+        void SetHomeEndsGame(bool on) { homeEndsGame = on; }
+        bool HomeEndsGame() const { return homeEndsGame; }
         void SetBuiltGroup(int n) { builtGroup = match ? 0 : std::clamp(n, 0, 256); }   // (round 406) [Modern] "Units to a built group"
         // MODERN (update 249, docs/MODERN.md "Bridges stay broken"): with [Modern] "Bridges stay broken" on, the
         // bridges destroyed in a sector's battles are kept (by their place on the battle map) until a construction
@@ -623,6 +636,7 @@ namespace wow
         bool EditorWheel(int steps);    // the wheel over a travelling counter in the editors (true: taken)
         // MODERN (the owner): the mouse wheel zooms the map in and out about the point under the mouse (true: taken)
         bool WheelZoom(int steps);
+        void ResetZoom() { SetZoom(1.0f, -1, -1); }    // (round 631: Z, the game's own view)
         // MODERN (the owner): the edge scroll at the screen's rate: called once a drawn frame with the updates' worth
         // of time since the last (1.0 = one update); from the first call on the update's own edge scroll stops
         void FrameScroll(double updates);
@@ -702,6 +716,7 @@ namespace wow
         }
         void CentreOnSector(int sector);
         void CentreOnMini(int x, int y);
+        void ReleaseHolds();             // (round 635) a box coming up lets go of whatever the button held
         int OwnHeartland() const;     // the sector where most of this player's counters are
         bool InMatch() const { return match; }
         // [Tweak] "Distance Crippler VX" and "VY" (0.5) and "Resource Buffer" (30)
@@ -729,7 +744,7 @@ namespace wow
         Rect MiniMapRect() const;
         int ViewW() const;
         int ViewH() const;
-        int viewW = 640, viewH = 480;
+        int viewW = 640, viewH = 480;   // the picture's size
         // MODERN (the HUD scale): the space the panels are laid out in; the view's size unless the scale is set.
         // The mouse is kept in the panels' space; MapX / MapY turn it into the view's pixels for what is on the map.
         int hudW = 640, hudH = 480;
@@ -782,6 +797,7 @@ namespace wow
         bool dragging = false;           // the mini-map
         bool draggingSpeed = false;      // the speed slider, held
         void SetSpeedFromX(int x);
+        int gameFrequency = 30;          // (round 631) [Main] "Game Frequency", the updates a second
         int speed = 0;                   // index into warmap::Speeds (the calendar's +0x24; 0 when it's made)
         // Time running (world +0x64, 0x41A6C0): on, it's the player's action 0xA and the opponent's 0xC; off, 0xB
         // and 0xD. Each on adds one to world +0x68 (0x8050 / 0x8054), each off takes one away and stops the
@@ -894,6 +910,7 @@ namespace wow
         // skirmish's homes= moved them; a made earth's own)
         bool EndsCampaign(int s, int winner) const
         {
+            if (!homeEndsGame) return false;    // (round 654: then by HoldsNothing, once the sector's settled)
             const int home0 = IsCivilWar(campaign) ? 3 : warmap::Geo().humanHome, home1 = IsCivilWar(campaign) ? 30 : warmap::Geo().martianHome;
             return (winner == 0 && s == home1) || (winner == 1 && s == home0);
         }
@@ -988,7 +1005,8 @@ namespace wow
         std::map<int, int> aiWeights;                   // word_518B10
         std::array<int, warmap::SectorCapacity + 1> aiCooldown{}; // each sector's +0x68: days before it's invaded again
         std::array<int, warmap::SectorCapacity + 1> sectorHours{}; // +0x6C: hours towards the next day
-        float ObjectStrength(int counter) const;        // 0x441E70
+        float ObjectStrength(int counter) const;
+        int ResolveWinner(int sector, const int men[2], int holder) const;  // (round 634) an unfought battle's winner, by strength        // 0x441E70
         int AiClass(int type) const;                    // 0x441EB0
         void AiApplyUpgrade(int type);                  // 0x442D80
         std::vector<int> SectorObjects(int sector, bool players, int kind) const;
@@ -1064,6 +1082,7 @@ namespace wow
         void CancelQueue(int ref);                // every entry of the factory's queue, vehicle or building
         std::vector<int> BuilderLost(int ref) override;
         void SectorDecided(bool playersHold) override;      // (round 618)
+        int decidedSector = 0, decidedFrom = -1;            // (round 637) the sector decided on the battle map, its holder before
         bool Working(int ref) const;              // 0x42A410: its factory has something queued
         std::vector<int> BuildOptions(int ref) const; // 0x45F970
         int RefOfId(uint32_t id) const;
@@ -1093,6 +1112,12 @@ namespace wow
         int hotButton = -1;              // the panel button under the mouse (3: the Research button)
         bool researchHeld = false;       // the Research button, pressed
         int resourceKind = 0;            // the Resource view's kind, 0-2 (dword_4E9F40; F3-F5 or Space)
+        // (round 628) the battle units still going as a battle map was left: by object and slot, the route's end and
+        // the place it was set with (a goal is used only while the unit's place is still that one: a unit moved,
+        // removed or taken to another object since loses it). For the session only, as the game's +0xF4 / +0xF8.
+        struct UnitGoal { float x, y, placeX, placeY; };
+        std::map<int, std::map<int, UnitGoal>> unitGoals;
+        int barHeld = -1;                // (round 628) the Resource view's bar the left button went down on (ResourceBarAt), or -1
         bool panelShown = true;          // the mini-map and its frame (Tab, 0x41A450)
 
         struct PanelLayout { Rect frame, mini, buttons[3], research; };
@@ -1164,6 +1189,7 @@ namespace wow
         Rect SpeedRect() const;
         void DrawCalendar(Canvas& canvas) const;
         int CounterAt(int screenX, int screenY) const;
+        int ResourceBarAt(int hudX, int hudY) const;     // (round 628) the Resource view's bar there (TipOwner's 20000 + ...), or -1
         int lastPressCounter = -1, lastPressAt = 0;     // (round 464) the editor's double click on a travelling counter
         std::vector<int> counterDrag;                    // (round 479) the counters carried in the editor
         std::vector<int> counterDropped;                 // and those set down, for the front end's EditMoveCommand
@@ -1201,7 +1227,6 @@ namespace wow
         void DrawResourceWidgets(Canvas& canvas) const;   // the Resource view's bars and facility rows (0x41C2E0 mode 3)
         // MODERN (the owner): the Resource view's bar (its whole height, full or not) at a point in the panels'
         // space: its kind, 0-2, or -1. A click on one shades the whole map by that resource (as F3-F5 do)
-        int ResourceBarAt(int x, int y) const;
         // The counter placement ("clunting", 0x420160 at world +0x74): each sector's grid of cells (0x428110), cells
         // `size` pixels square over the sector's bounds rounded out, a cell usable when CHI.SPR (GType 0x84) has the
         // sector's number at its corner; 1 usable, 0x81 taken. A search keeps its place in the spiral (`index`).
@@ -1230,6 +1255,10 @@ namespace wow
                      SceneryFell, SceneryRebuilt, PodCleared };
         // param: a sector, a counter (the object's), or as each event takes it; text: the research events' name
         void RaiseEvent(int event, int param, std::string text = {});
+        // (round 654) the war's end, at once: what waited in the queue (a battle's box above all) never comes first
+        void RaiseEnding(int event, int param);
+        // (round 654) the side (relative: 0 the player's) holds no sector, nothing of it standing anywhere
+        bool HoldsNothing(int side) const;
         void EventEffects(int event, int param);    // (update 282) a network match's, at once
         // Battles (0x41AB00): the sector waiting for its battle (dword_4E9B98), 0 for none
         int pendingBattle = 0;
@@ -1248,9 +1277,6 @@ namespace wow
         // began (docs/BATTLEMAP.md), so a defence held has it the same as the winner: "no winner", 0x41AED0's 0x13D
         // or 0x13F
         struct BattleReport { int sector = 0, winner = 2, loser = 2; bool gameOver = false; } report;
-        // who held the battle's sector as it began (owner[]'s 0 / 1 / 2), kept when SectorDecided changes the owner
-        // during the battle, so the report's loser (+0x6C) is the holder before it (heldSector 0: owner[] still is)
-        int heldSector = 0, heldBy = 2;
         int battleSector = 0;                // the sector the briefing is for (the world's +0x60)
         std::array<std::unique_ptr<Research>, 2> research; // the local player's, the other side's
         std::set<int> encountered;           // the unit table's +0xAC: types met in battle (set by the battle map)
@@ -1276,6 +1302,7 @@ namespace wow
         // room for the vehicles they make
         // ("Max units in sector" / "Max boats in sector"); moving into a sector still keeps to those
         bool unlimitedBuilding = false;
+        bool homeEndsGame = true;        // (round 654) [Modern] "Losing the home ends the game"
         int builtGroup = 0;     // (round 406) a factory's group size, 0 the type's own (never in a match)
         bool bridgesStayBroken = false;
         bool warMapBuilding = false;                     // [Modern] "Building from the war map" (update 294)

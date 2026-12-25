@@ -90,6 +90,7 @@ namespace wow
         // (4) full screen (0x484E2C). Kept by main as the window changes.
         static inline bool windowed = true;
         static inline int scrollBorder = 4;     // [Screen] "Scroll Border" (dword_4BA05C, 4): the maps' edge scroll, full screen (update 304)
+        static inline int scrollSpeed = 40;     // [Screen] "Scroll Speed" (dword_4BA058, 40): both maps' edge scroll divisor (round 628)
         // (round 506, V034-PLAN.md 2.8, [Editor] "Full window") the part of the window a menu-built editor has, in its
         // own pixels from its 640 x 480's 0, 0 (larger than 640 x 480, and left and above it, when the editor fills the
         // window); 640 x 480 otherwise. Set by the front end as the showing screen is updated and drawn.
@@ -135,6 +136,8 @@ namespace wow
         void OnText(std::string_view utf8);
         virtual void OnMouseMove(int x, int y);
         virtual void OnKeyUp(int) {}
+        // (round 629) the view moved by so many pixels (the maps' smooth key scrolling); false where there's no view
+        virtual bool ScrollBy(int, int) { return false; }
         virtual std::optional<Command> OnMouseButton(int x, int y, bool down);
         // The right button: push buttons take it like the left (WGraphicPushButton 0x42FEF0, 0x204 / 0x205); the
         // rest of the controls don't.

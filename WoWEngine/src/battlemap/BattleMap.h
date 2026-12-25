@@ -111,6 +111,9 @@ namespace wow
             bool mat = false;
             bool selectionKeys = true;  // [Modern] "Selection keys": Ctrl + digit keeps a selection, the digit brings it back, Shift adds to it
             bool walkAbout = false;
+            // (round 632) walk about's held keys as [Keys] has them (FrontEnd::WalkKeyHeld): is the key down that acts as
+            // this game key; unset, the game key itself
+            std::function<bool(int gameKey)> walkKeyHeld;
             // (round 549, the owner) riding: [Modern] "Ride view" 0 first person, 1 third person (behind and above it);
             // "Martian HUD layout" 0-3 (the corner pieces' arrangements, H while riding); "Martian HUD sight" 0 the
             // small cross, 1 the HUD's two middle pieces round the middle, 2 the same at twice the size
@@ -260,6 +263,10 @@ namespace wow
             // fought on, and this turns a unit's war map sector before into the original's neighbour it comes in
             // from (nothing: the sector as it is)
             std::function<int(int)> entryFrom;
+            // (round 640, docs/PROCEDURAL-MAPS.md phase 3) a procedural map matching its war map: where the units from a
+            // neighbour come in (the original neighbour entryFrom gives; boats by move class 5 / 6), on the map's own
+            // scale; false: the original's table (deploy::EntryPoint)
+            std::function<bool(int previous, int moveClass, int& x, int& y)> entryPoint;
             std::string miniMapFile;    // (round 373) a made land's mini-map (empty: maps\hmin<sector>.spr / mmin)
             // (round 373, the battle map editor) the ground as edited before (heights then ATM, the map's sizes; empty:
             // as the file has it), and where an edit is kept
@@ -285,6 +292,9 @@ namespace wow
             std::vector<std::array<int, 2>> railExits;
             uint64_t railSeed = 0;
             std::string railSourceMap;
+            // (round 647, mapgen=8) a procedural map matching its war map: the earth's railways on it as lines (world
+            // units), laid in place of railExits' plan
+            std::vector<railways::Line> madeRailLines;
             // (round 611, [Modern] "Stations on every railway") stations by rule on any map's railways
             bool stationsByRule = false;
             bool levelRails = true;        // (round 614, [Modern] "Level made railways") a made railway's ground graded
@@ -348,10 +358,12 @@ namespace wow
         int ViewH() const { return viewH; }
         int ScrollY() const { return scrollY; }
         void ScrollTo(int x, int y);
+        bool ScrollBy(int dx, int dy) override { if (walk.on) return false; ScrollTo(scrollX + dx, scrollY + dy); return true; }
 
     private:
         Setup setup;
         mutable Landscape land;     // the view works out each vertex's shown level as it draws (0x49FDA0)
+        uint64_t landHash = 0;      // (round 643) LandHash
         TerrainTiles tiles;
         ShadeTable table;
         std::vector<uint8_t> levels;
@@ -585,6 +597,16 @@ namespace wow
                       // (round 605) a post whose wires back were cut (0x48B630: +0xC0 bit 2 cleared, so it can't be
                       // crushed any more)
                       bool wireCut = false;
+                      // (round 628) a Martian post's power (0x48C650, +0xE8: bit 0 electric, types 465-467; bit 3
+                      // primed, its lines just rebuilt by 0x48B700; +0x100 the word counting down to the next spark):
+                      // dead once a spark finds no Power Plant in the battle (dword_59E174 0), so its wires are gone
+                      // and it can't be crushed (+0xE8 / +0xC0 bit 2 cleared); the wire a spark blinked (-1 none)
+                      bool powerPrimed = false, powerDead = false, wiresHidden = false;
+                      // (round 628) the route's end it was going to when the map was last left (BattleGroup::goals)
+                      bool hasGoal = false;
+                      float goalX = 0, goalY = 0;
+                      int16_t powerTimer = 0;
+                      int flashWire = -1;
                       bool dieQuietly = false;  // its dieAt is a quiet one (vt+0x78 0x495BB0: no explosion)
                       bool editorMoved = false; // (round 461) a building the editor moved: its place goes back to the save
                       int riders = 0;       // (round 573) the battle units aboard it (a carrier), in `aboard`
@@ -1148,6 +1170,10 @@ namespace wow
         // the tick, every unit's id, type, place, heading, height, health and pending death, the groups' targets
         // and the game's random state; not the effects that are only seen (smoke, glints)
         uint64_t Checksum() const;
+        // (round 643, docs/PROCEDURAL-MAPS.md phase 15) the land the battle began on (its heights and cell classes): the
+        // network check mixes it in, so two machines that made different maps (a procedural
+        // map's generator differing) are out of step at the first check, not later; not in Checksum, which records keep
+        uint64_t LandHash() const { return landHash; }
         int Tick() const { return ticks; }
         // (docs/NETWORK.md Phase 1, update 280) the players' orders: the local player's are issued as commands; in
         // a single-player battle the battle carries them out at the start of its next update, in a lockstep one
@@ -1468,6 +1494,8 @@ namespace wow
         void LayFence(size_t index);                            // vt+0x24 0x48D800 and the start 0x4989F0
         void PostGone(const Unit& post);                        // the fence's vt+0x50 (0x48DAA0)
         void DrawWires(Canvas& canvas) const;                   // the posts' lines (0x48B700)
+        void PostPowerTick(Unit& u);                            // (round 628) a Martian post's spark and power (0x48C650)
+        int PowerPlants() const;                                // (round 628) dword_59E174: the finished Power Plants (0x77)
         mutable int lastCursor = 0;         // the cursor last set (kept where the game sets none)              // the row opened out (0x433330 with the hovered item's command)
         bool PopupShown(size_t i) const { return popup[i].col == 0 || popup[i].row == popupOpenRow; }
         void LayOutPopup(int x, int y);
@@ -1569,7 +1597,8 @@ namespace wow
         const std::vector<std::pair<int, int>>& DeadUnits() const { return deadUnits; }   // each unit destroyed: its war map object and slot
         // every battle unit still standing as the battle leaves it: its war map object, which of the object's
         // units it is, and its health, to go back into the object (+0xC4 is saved with each, 0x489F30)
-        struct UnitHealth { int ref, slot, health; float x = 0, y = 0; bool vehicle = false; };
+        struct UnitHealth { int ref, slot, health; float x = 0, y = 0; bool vehicle = false;
+                            bool goal = false; float gx = 0, gy = 0; };    // (round 628) its route's end, still going
         std::vector<UnitHealth> UnitHealths() const;
         // The war map objects that left by a reinforcement point, and the sector each went to
         std::vector<std::pair<int, int>> RetreatedRefs() const;
@@ -1590,6 +1619,14 @@ namespace wow
         }
         // (update 329, the arena) the units standing on each side: [0] the player's side, [1] the computer's
         void SideCounts(int counts[2]) const { counts[0] = counts[1] = 0; for (const Unit& u : units) counts[u.players ? 0 : 1]++; }
+        // (round 641, the arena) a side's units as "type@cellX,cellY", for an undecided battle's last few
+        std::string SideUnits(bool players) const
+        {
+            std::string out;
+            for (const Unit& u : units)
+                if (u.players == players) out += (out.empty() ? "" : " ") + std::to_string(u.type) + "@" + std::to_string(int(u.x / 20)) + "," + std::to_string(int(u.y / 20));
+            return out;
+        }
         bool BoxShowing() const { return endBox.has_value(); }   // (update 282: Enter is the box's then, not the chat's)
         bool HandsBusy() const { return !popup.empty() || dragging; }   // (update 307) a popup open or a drag under way
         // (update 285) a network match's question in the battle's box: its button accepts, Escape declines

@@ -3,6 +3,9 @@
 #include "core/MadeIcon.h"
 #include "core/DetMath.h"
 #include "core/LandMaker.h"
+#include "core/ProcMap.h"
+#include "core/Railways.h"
+#include "core/Scenery.h"
 #include "core/ObjOjd.h"
 #include "core/Ico.h"
 #include "core/Package.h"
@@ -1502,4 +1505,853 @@ TEST("research: placeholder lines and the Matter Transfer Station's item (round 
     CHECK_EQ(r.Items().size(), before + 1);                  // once only
     r.AddTypeItem(999, Research::BuildingItem, 0x7B, 0x79, mts, 10);
     CHECK(r.ItemFor(0x7B) == nullptr);                       // no such page
+}
+
+// (round 640, docs/PROCEDURAL-MAPS.md) procedural battle maps: the same line makes the same map (both machines of a
+// network game make it apart), its ways in stay dry and joined by road, a boat's way in is sea, and the frame of a
+// sector on its earth is its box widened to the map's shape
+TEST("procmap: the same map from the same seed, its ways in dry and joined (round 640)")
+{
+    wow::procmap::Request q;
+    q.seed = 0x5EED640;
+    q.width = q.height = 81;
+    q.coastal = true;
+    const int cell = 20;     // world units a cell (1310982 / 65536)
+    q.keepDry = { { 10 * cell, 40 * cell, 6 }, { 70 * cell, 40 * cell, 6 } };
+    q.roadEnds = { { 10 * cell, 40 * cell }, { 70 * cell, 40 * cell } };
+    q.boatEntries = { { 40 * cell, 78 * cell } };
+    q.version = 1;      // (round 641: the first generator's rules kept, a line with mapgen=1 making the same map)
+    const wow::procmap::Made a = wow::procmap::Make(q), b = wow::procmap::Make(q);
+    CHECK(!a.cls.empty());
+    CHECK(a.cls == b.cls);
+    CHECK(a.atm == b.atm);
+    CHECK_EQ(a.scenery.size(), b.scenery.size());
+    CHECK_EQ(a.atm.size(), size_t(80 * 80));
+    auto cls = [&](int x, int y) { return a.atm[size_t(y) * 80 + size_t(x)] & 15; };
+    auto wet = [](int k) { return k >= 1 && k <= 3; };
+    CHECK(!wet(cls(10, 40)));
+    CHECK(!wet(cls(70, 40)));
+    CHECK(wet(cls(40, 79)));         // the boat's way in, sea to the edge
+    CHECK(a.roads > 0);
+    // the trees stand on dry ground
+    for (const wow::SceneryObject& t : a.scenery) CHECK(!wet(cls(std::clamp(t.x / cell, 0, 79), std::clamp(t.y / cell, 0, 79))));
+    // every class the painter knows; the shares near the originals' (grass most, some water, a little road)
+    const auto shares = wow::procmap::ClassShares(a.land);
+    CHECK(shares[4] + shares[5] > 30.0);
+    CHECK(shares[10] > 0.5);
+    // the same bits everywhere (pinned: a change to the rules raises procmap::Version)
+    wow::Hash h;
+    h.Bytes(a.atm.data(), a.atm.size());
+    h.Bytes(a.land.heights.data(), a.land.heights.size());
+    CHECK_EQ(h.Value(), 0x8eebadf149a3fea5ull);
+    // the frame: a sector 10 x 4 pixels on a 40 x 20 earth, for a square map: 11.5 square, centred on it
+    std::vector<uint8_t> labels(40 * 20, 0), relief(40 * 20, 9);
+    for (int y = 8; y < 12; y++)
+        for (int x = 15; x < 25; x++) labels[size_t(y) * 40 + size_t(x)] = 3;
+    const wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, 40, 20, 3, 1.0);
+    CHECK_EQ(f.width, 12);       // 10 x 1.15, rounded
+    CHECK_EQ(f.height, 12);
+    CHECK_EQ(f.x0, 14);
+    CHECK(f.land[size_t(6) * size_t(f.width) + 6] == 1);
+    CHECK(wow::procmap::FrameOf(labels, relief, 40, 20, 4, 1.0).Empty());
+}
+
+TEST("procmap: settlements, landmarks and bridges by rule (mapgen=2, round 641)")
+{
+    wow::procmap::Request q;
+    q.seed = 0x5EED641;
+    q.width = 251;
+    q.height = 251;
+    q.coastal = true;
+    const int cell = 20;
+    q.keepDry = { { 20 * cell, 125 * cell, 6 }, { 230 * cell, 125 * cell, 6 }, { 125 * cell, 20 * cell, 6 } };
+    q.roadEnds = { { 20 * cell, 125 * cell }, { 230 * cell, 125 * cell }, { 125 * cell, 20 * cell } };
+    q.version = 2;      // (round 642: the second generator's rules kept)
+    const wow::procmap::Made a = wow::procmap::Make(q), b = wow::procmap::Make(q);
+    CHECK(a.cls == b.cls);
+    CHECK_EQ(a.scenery.size(), b.scenery.size());
+    CHECK(a.settlements >= 1);
+    CHECK(a.buildings >= 4);
+    CHECK_EQ(a.places.size(), size_t(a.settlements));
+    const int CW = 250;
+    auto cls = [&](int x, int y) { return a.atm[size_t(std::clamp(y, 0, CW - 1)) * size_t(CW) + size_t(std::clamp(x, 0, CW - 1))] & 15; };
+    auto wet = [](int k) { return k >= 1 && k <= 3; };
+    int buildings = 0, lamps = 0, bridges = 0;
+    for (const wow::SceneryObject& o : a.scenery)
+    {
+        const int x = o.x / cell, y = o.y / cell;
+        if (o.type >= 445 && o.type <= 447)
+        {
+            // a bridge: dry at both ends, over water between
+            bridges++;
+            CHECK(!wet(cls(o.extra[0] / cell, o.extra[1] / cell)));
+            CHECK(!wet(cls(o.extra[2] / cell, o.extra[3] / cell)));
+            continue;
+        }
+        if (o.type == 272) { lamps++; continue; }
+        if (o.type < 230 || o.type > 279) continue;
+        buildings++;
+        // a building stands on dry ground, off the ways in
+        CHECK(!wet(cls(x, y)));
+        for (const auto& k : q.keepDry) CHECK(std::hypot(x - k.x / cell, y - k.y / cell) > k.radius);
+    }
+    CHECK_EQ(buildings, a.buildings);
+    CHECK_EQ(lamps, a.lamps);
+    CHECK_EQ(bridges, a.bridges);
+    // the first generator's map has none of them
+    q.version = 1;
+    const wow::procmap::Made one = wow::procmap::Make(q);
+    CHECK_EQ(one.buildings, 0);
+    CHECK_EQ(one.settlements, 0);
+}
+
+// (round 650, docs/PROCEDURAL-MAPS.md phase 14) a map's patches made on several threads: the same file byte for byte
+// as on one, and the stages' times reported (the clock never in the map)
+TEST("procmap: the same map made on one thread and on four (round 650)")
+{
+    wow::procmap::Request q;
+    q.seed = 0x650;
+    q.width = 151;
+    q.height = 121;
+    q.keepDry = { { 10 * 20, 60 * 20, 6 }, { 140 * 20, 60 * 20, 6 } };
+    q.roadEnds = { { 10 * 20, 60 * 20 }, { 140 * 20, 60 * 20 } };
+    wow::landmaker::SetWriteThreads(1);
+    const wow::procmap::Made one = wow::procmap::Make(q);
+    wow::landmaker::SetWriteThreads(4);
+    const wow::procmap::Made four = wow::procmap::Make(q);
+    wow::landmaker::SetWriteThreads(0);
+    const wow::procmap::Made any = wow::procmap::Make(q);
+    CHECK(!one.cls.empty());
+    CHECK(one.cls == four.cls);
+    CHECK(one.cls == any.cls);
+    CHECK(one.atm == four.atm);
+    CHECK_EQ(one.scenery.size(), four.scenery.size());
+    CHECK_EQ(one.timings.size(), size_t(8));
+    CHECK_EQ(std::string(one.timings.back().first), std::string("painted"));
+    double sum = 0;
+    for (const auto& t : one.timings) { CHECK(t.second >= 0); sum += t.second; }
+    CHECK(one.totalMs >= sum - 1);
+    CHECK(one.totalMs > 0);
+    // the remixed maps' way too: draped over an original, a moved town's cells painted from elsewhere (round 539)
+    wow::landmaker::Land land = wow::landmaker::MakeLand(0x650ull, 61, 41, 0);
+    wow::landmaker::Ground ground;
+    ground.width = 1200;
+    ground.height = 900;
+    ground.texels.resize(size_t(1200) * 900);
+    ground.water.assign(ground.texels.size(), 0);
+    uint32_t r = 650;
+    for (auto& v : ground.texels) { r = r * 1103515245u + 12345u; v = uint8_t(20 + ((r >> 16) % 50)); }
+    const wow::Terrain original = wow::Terrain::Load(wow::landmaker::WriteCls(land, ground, 3), wow::landmaker::WriteAtm(land));
+    std::vector<int16_t> shifts(size_t(60) * 40 * 2, 0);
+    for (int y = 10; y < 20; y++) for (int x = 10; x < 20; x++) { shifts[(size_t(y) * 60 + size_t(x)) * 2] = 8; shifts[(size_t(y) * 60 + size_t(x)) * 2 + 1] = 5; }
+    wow::landmaker::SetWriteThreads(1);
+    const auto drapedOne = wow::landmaker::WriteClsDraped(land, ground, original, 9, &shifts);
+    wow::landmaker::SetWriteThreads(4);
+    const auto drapedFour = wow::landmaker::WriteClsDraped(land, ground, original, 9, &shifts);
+    wow::landmaker::SetWriteThreads(0);
+    CHECK(!drapedOne.empty());
+    CHECK(drapedOne == drapedFour);
+    CHECK(drapedOne != wow::landmaker::WriteClsDraped(land, ground, original, 9, nullptr));     // the shifts were used
+}
+
+TEST("procmap: ways in on the main land, railways kept clear and bridged, docks on the shore (mapgen=3, round 642)")
+{
+    const int cell = 20, CW = 250;
+    auto request = [&](uint64_t seed) {
+        wow::procmap::Request q;
+        q.seed = seed;
+        q.width = 251;
+        q.height = 251;
+        q.coastal = true;
+        q.keepDry = { { 8 * cell, 125 * cell, 6 }, { 242 * cell, 125 * cell, 6 }, { 125 * cell, 8 * cell, 6 }, { 125 * cell, 242 * cell, 6 } };
+        q.roadEnds = { { 8 * cell, 125 * cell }, { 242 * cell, 125 * cell }, { 125 * cell, 8 * cell }, { 125 * cell, 242 * cell } };
+        // the sea: a boat's way in near a corner, kept open to the edge
+        q.boatEntries = { { 200 * cell, 205 * cell } };
+        // a railway right across the map, a point every 30 world units, on row 100
+        std::vector<std::pair<double, double>> line;
+        for (double x = 2 * cell; x <= 248 * cell; x += 30) line.push_back({ x, 100.0 * cell });
+        q.rails.push_back(line);
+        return q;
+    };
+    CHECK_EQ(request(1).version, wow::procmap::Version);
+    CHECK(wow::procmap::Version >= 3);
+    int docks = 0, railBridges = 0, embankments = 0;
+    // (13, 17 and 22 have a town by the sea, so docks; the others' towns stand inland; round 654, mapgen=11: its hills
+    // move the towns, 15 and 18 the ones by the sea)
+    for (const uint64_t seed : { 1, 2, 3, 4, 5, 13, 15, 17, 18, 22 })
+    {
+        const wow::procmap::Request q = request(0x5EED642 + seed);
+        const wow::procmap::Made a = wow::procmap::Make(q), b = wow::procmap::Make(q);
+        CHECK(a.cls == b.cls);
+        CHECK_EQ(a.scenery.size(), b.scenery.size());
+        auto cls = [&](int x, int y) { return a.atm[size_t(std::clamp(y, 0, CW - 1)) * size_t(CW) + size_t(std::clamp(x, 0, CW - 1))] & 15; };
+        auto wet = [](int k) { return k >= 1 && k <= 3; };
+        // every way in on the largest piece of dry land (its vertices, side by side)
+        const int W = a.land.width, H = a.land.height;
+        std::vector<int> piece(a.land.heights.size(), -1);
+        std::vector<size_t> sizes;
+        for (size_t s0 = 0; s0 < piece.size(); s0++)
+        {
+            if (!a.land.heights[s0] || piece[s0] >= 0) continue;
+            std::vector<size_t> qq{ s0 };
+            piece[s0] = int(sizes.size());
+            for (size_t k = 0; k < qq.size(); k++)
+            {
+                const int x = int(qq[k] % size_t(W)), y = int(qq[k] / size_t(W));
+                for (const auto& [dx, dy] : { std::pair<int, int>{ 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } })
+                {
+                    const int ax = x + dx, ay = y + dy;
+                    if (ax < 0 || ay < 0 || ax >= W || ay >= H) continue;
+                    const size_t j = size_t(ay) * size_t(W) + size_t(ax);
+                    if (a.land.heights[j] && piece[j] < 0) { piece[j] = piece[s0]; qq.push_back(j); }
+                }
+            }
+            sizes.push_back(qq.size());
+        }
+        const int mainPiece = int(std::max_element(sizes.begin(), sizes.end()) - sizes.begin());
+        for (const auto& k : q.keepDry) CHECK_EQ(piece[size_t(k.y / cell) * size_t(W) + size_t(k.x / cell)], mainPiece);
+        // no building on the railway's bed; every cell under the line dry or under a railway bridge
+        std::vector<std::pair<double, double>> spans;
+        for (const wow::SceneryObject& o : a.scenery)
+        {
+            if (o.type == 447)
+            {
+                CHECK(!wet(cls(o.extra[0] / cell, o.extra[1] / cell)));
+                CHECK(!wet(cls(o.extra[2] / cell, o.extra[3] / cell)));
+                spans.push_back({ std::min(o.extra[0], o.extra[2]) / double(cell) - 1, std::max(o.extra[0], o.extra[2]) / double(cell) + 1 });
+            }
+            if (o.type >= 230 && o.type <= 279 && o.type != 272) CHECK(std::abs(o.y / double(cell) - 100.0) > 4.0);
+            if (o.type == 243)
+            {
+                // a crane on the quay's paving, the water a few cells off
+                const int x = o.x / cell, y = o.y / cell;
+                CHECK_EQ(cls(x, y), 10);
+                bool water = false;
+                for (int dy = -6; dy <= 6; dy++)
+                    for (int dx = -6; dx <= 6; dx++) water |= wet(cls(x + dx, y + dy));
+                CHECK(water);
+            }
+        }
+        // (a cell is 1310982 / 65536 world units, a little over 20: the line runs along row 99.98, its bed the rows
+        // either side)
+        for (int x = 3; x < CW - 3; x++)
+            for (const int row : { 99, 100 })
+            {
+                if (!wet(cls(x, row))) continue;
+                bool bridged = false;
+                for (const auto& [lo, hi] : spans) bridged |= x >= lo && x <= hi;
+                CHECK(bridged);
+            }
+        docks += a.docks;
+        railBridges += a.railBridges;
+        embankments += a.embankments;
+    }
+    CHECK(docks >= 1);
+    CHECK(railBridges + embankments >= 1);
+    // the second generator ignores the railways: the same map with them or without
+    wow::procmap::Request q2 = request(0x5EED642);
+    q2.version = 2;
+    const wow::procmap::Made with = wow::procmap::Make(q2);
+    q2.rails.clear();
+    const wow::procmap::Made without = wow::procmap::Make(q2);
+    CHECK(with.cls == without.cls);
+    CHECK_EQ(with.necks + with.railBridges + with.embankments + with.docks, 0);
+}
+
+// (round 643, docs/PROCEDURAL-MAPS.md phases 1 and 15) each generator's maps pinned whole (the heights, classes, painted
+// CLS and scenery), so a machine that made another map from the same line (the Windows, macOS and Linux builds all run
+// these) or a change that didn't raise procmap::Version shows here; and the measures --mapgen-check sets beside the
+// originals'
+TEST("procmap: every generator's maps the same bits everywhere; the measures (round 643)")
+{
+    auto request = [](int version) {
+        wow::procmap::Request q;
+        q.seed = 0x5EED643;
+        q.width = 97;
+        q.height = 81;
+        q.coastal = true;
+        q.version = version;
+        const int cell = 20;
+        q.keepDry = { { 8 * cell, 40 * cell, 6 }, { 88 * cell, 40 * cell, 6 } };
+        q.roadEnds = { { 8 * cell, 40 * cell }, { 88 * cell, 40 * cell } };
+        q.boatEntries = { { 48 * cell, 78 * cell } };
+        std::vector<std::pair<double, double>> line;
+        for (double x = 2 * cell; x <= 94 * cell; x += 30) line.push_back({ x, 30.0 * cell });
+        q.rails.push_back(line);
+        // a build site on the way between the two ways in (mapgen=4: no road across its ground)
+        q.keepDry.push_back({ 48 * cell, 40 * cell, 4 });
+        q.sites.push_back({ 48 * cell, 40 * cell, 108 });
+        return q;
+    };
+    {
+        // the road runs past the site, not across it, from mapgen=4; mapgen=3 laid it across
+        auto roadAtSite = [](const wow::procmap::Made& m) {
+            int n = 0;
+            for (int y = 38; y <= 41; y++)
+                for (int x = 46; x <= 49; x++) n += (m.atm[size_t(y) * 96 + size_t(x)] & 15) == 10;
+            return n;
+        };
+        const wow::procmap::Made three = wow::procmap::Make(request(3)), four = wow::procmap::Make(request(4));
+        CHECK(roadAtSite(three) > 0);
+        CHECK_EQ(roadAtSite(four), 0);
+        CHECK(four.roads > 0);
+    }
+    std::vector<uint64_t> got;
+    for (int version = 1; version <= wow::procmap::Version; version++)
+    {
+        const wow::procmap::Made m = wow::procmap::Make(request(version));
+        wow::Hash h;
+        h.Bytes(m.land.heights.data(), m.land.heights.size());
+        h.Bytes(m.atm.data(), m.atm.size());
+        h.Bytes(m.cls.data(), m.cls.size());
+        const std::vector<uint8_t> nsb = wow::WriteScenery(m.scenery);
+        h.Bytes(nsb.data(), nsb.size());
+        got.push_back(h.Value());
+        // the measures: shares that add up, a piece of main land, trees on the dry land
+        const auto v = wow::procmap::MeasureMap(m.land, m.scenery);
+        const double shares = v[wow::procmap::MWater] + v[wow::procmap::MGrass] + v[wow::procmap::MFields] + v[wow::procmap::MRock] +
+                              v[wow::procmap::MRoads] + v[wow::procmap::MShore];
+        CHECK(shares > 90.0 && shares <= 100.01);
+        CHECK(v[wow::procmap::MMainLand] > 90.0);
+        CHECK(v[wow::procmap::MTrees] > 0.0);
+        CHECK(v[wow::procmap::MWater] > 0.0);
+    }
+    // (5-8, rounds 644-647: the same as 4 with no earth under it, their rivers, towns and roads, land cover and railways
+    // being the earth's; 9, round 652: broader grasses, larger fields, a look with fields, ragged headlands; 10, round 653: the classes tidied,
+    // smoother hills, rivers that bend; 11, round 654: big hills with scarps, sea cliffs; 12, round 656: the earth's
+    // capital river, so with no earth under it the same as 11)
+    const std::vector<uint64_t> pinned = { 0x68d20588c64cdcc3ull, 0x0432c64364e181a4ull, 0xcc8c0f1283566fc9ull, 0x179591a520dbf53bull,
+                                           0x179591a520dbf53bull, 0x179591a520dbf53bull, 0x179591a520dbf53bull, 0x179591a520dbf53bull,
+                                           0x57f8ec354ea4beeeull, 0x3266714551029d09ull, 0xb3e3526500166c93ull,
+                                           0xb3e3526500166c93ull };
+    CHECK_EQ(got.size(), pinned.size());
+    for (size_t i = 0; i < got.size() && i < pinned.size(); i++) CHECK_EQ(got[i], pinned[i]);
+    // a measure by hand: a 3 x 3 land, a cell of water, a tree and a building on the dry
+    wow::landmaker::Land l;
+    l.width = l.height = 3;
+    l.heights = { 0, 0, 9, 0, 0, 9, 9, 9, 9 };
+    l.atm = { 1, 4, 6, 0x2A };
+    std::vector<wow::SceneryObject> s(2);
+    s[0].type = 0xD2;
+    s[1].type = 238;
+    const auto v = wow::procmap::MeasureMap(l, s);
+    CHECK_EQ(v[wow::procmap::MWater], 25.0);
+    CHECK_EQ(v[wow::procmap::MGrass], 25.0);
+    CHECK_EQ(v[wow::procmap::MFields], 25.0);
+    CHECK_EQ(v[wow::procmap::MRoads], 25.0);
+    CHECK(std::abs(v[wow::procmap::MTrees] - 1000.0 / 3.0) < 0.01);
+    CHECK(std::abs(v[wow::procmap::MSlope] - 2.0 / 3.0) < 0.01);
+    CHECK_EQ(v[wow::procmap::MMainLand], 100.0);
+}
+
+// (round 644, docs/PROCEDURAL-MAPS.md phase 2) the earth's rivers on its battle maps: the layer cut out for a frame
+// keeps each river pixel's flow and the way it runs on, and mapgen=5 carves the river along it (and none of its own),
+// so the war map's river is the battle map's
+TEST("procmap: the earth's rivers carried onto the battle map (round 644)")
+{
+    // an earth of 40 x 40 pixels: the sector rows 10-29 west of x 29, other land round it, the sea east of it; a river
+    // along row 20 running east into the sea
+    const int w = 40, h = 40, row = 20;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 2), relief(labels.size(), 90), flow(labels.size(), 0);
+    std::vector<int32_t> down(labels.size(), -1);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            labels[size_t(y) * size_t(w) + size_t(x)] = x >= 29 ? 0 : (y >= 10 && y < 30) ? 3 : 2;
+    for (int x = 0; x < 29; x++)
+    {
+        const size_t i = size_t(row) * size_t(w) + size_t(x);
+        flow[i] = x < 20 ? 1 : 2;
+        down[i] = int32_t(i + 1);
+    }
+    wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.2, 1.0);
+    CHECK(!f.Empty());
+    CHECK(!f.HasRivers());
+    wow::procmap::AddRivers(f, flow, down, w, h);
+    CHECK(f.HasRivers());
+    {
+        const int fx = 5 - f.x0, fy = row - f.y0;
+        CHECK(fx >= 0 && fy >= 0 && fx < f.width && fy < f.height);
+        if (fx >= 0 && fy >= 0 && fx < f.width && fy < f.height)
+        {
+            const size_t i = size_t(fy) * size_t(f.width) + size_t(fx);
+            CHECK_EQ(int(f.river[i]), 1);
+            CHECK_EQ(int(f.riverWay[i]), 1);       // east
+            CHECK_EQ(wow::procmap::RiverDx[f.riverWay[i] - 1], 1);
+        }
+    }
+    auto request = [&](int version) {
+        wow::procmap::Request q;
+        q.seed = 0x5EED644;
+        q.width = 97;
+        q.height = 81;
+        q.coastal = true;
+        q.version = version;
+        q.frame = f;
+        return q;
+    };
+    const wow::procmap::Made five = wow::procmap::Make(request(5));
+    CHECK_EQ(five.rivers, 1);
+    // the river's row on the map: water across it at every column from the west edge to the sea
+    const double rowV = (row - f.y0 + 0.5) / f.height * 80.0;
+    int crossed = 0, columns = 0;
+    for (int x = 2; x < 60; x++)
+    {
+        columns++;
+        bool wet = false;
+        for (int y = int(rowV) - 5; y <= int(rowV) + 5; y++) wet |= five.land.heights[size_t(y) * 97 + size_t(x)] == 0;
+        crossed += wet;
+    }
+    CHECK_EQ(crossed, columns);
+    // and none of its own: far from that row, no water but the sea's (the east)
+    int wetFar = 0;
+    for (int y = 2; y < 81 - 2; y++)
+        for (int x = 2; x < 60; x++)
+            if (std::abs(y - rowV) > 12 && five.land.heights[size_t(y) * 97 + size_t(x)] == 0) wetFar++;
+    CHECK_EQ(wetFar, 0);
+    // the same from the same (every machine), and mapgen=4 ignores the earth's rivers
+    const wow::procmap::Made again = wow::procmap::Make(request(5));
+    CHECK(again.land.heights == five.land.heights && again.atm == five.atm);
+    const wow::procmap::Made four = wow::procmap::Make(request(4));
+    CHECK(four.land.heights != five.land.heights);
+}
+
+// (round 646, phase 2) the earth's land cover on the battle map: the frame keeps the cover under it, and mapgen=7 lays
+// fields where it's fields, crags where it's rock and woods where it's woods (and mapgen=6 doesn't look at it)
+TEST("procmap: the earth's land cover carried onto the battle map (round 646)")
+{
+    // an earth of 40 x 40 pixels, all one sector of land but a sea east of x 34; its cover in three bands from west to
+    // east: fields (x < 12), rock (12-21), woods (22 on)
+    const int w = 40, h = 40;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 3), relief(labels.size(), 90), cover(labels.size(), 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            if (x >= 34) { labels[i] = 0; continue; }
+            cover[i] = x < 12 ? 2 : x < 22 ? 4 : 5;
+        }
+    wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.0, 1.0);
+    wow::procmap::AddCover(f, cover, w, h);
+    CHECK_EQ(f.cover.size(), size_t(f.width) * size_t(f.height));
+    auto request = [&](int version) {
+        wow::procmap::Request q;
+        q.seed = 0x5EED646;
+        q.width = 97;
+        q.height = 97;
+        q.coastal = true;
+        q.version = version;
+        q.frame = f;
+        return q;
+    };
+    // each band's share of fields (6, 14), rock (8, 9) and trees, by the cells under it
+    auto bands = [&](const wow::procmap::Made& m) {
+        std::array<std::array<double, 3>, 3> out{};     // [band][fields, rock, trees]
+        std::array<int, 3> cells{};
+        auto bandOf = [&](double cx) {
+            const double px = f.x0 + (cx + 0.5) / 96.0 * f.width;
+            return px < 11 ? 0 : px >= 13 && px < 20 ? 1 : px >= 23 && px < 33 ? 2 : -1;
+        };
+        for (int y = 0; y < 96; y++)
+            for (int x = 0; x < 96; x++)
+            {
+                const int b = bandOf(x);
+                if (b < 0) continue;
+                const int k = m.atm[size_t(y) * 96 + size_t(x)] & 15;
+                if (k >= 1 && k <= 3) continue;
+                cells[size_t(b)]++;
+                out[size_t(b)][0] += k == 6 || k == 14;
+                out[size_t(b)][1] += k == 8 || k == 9;
+            }
+        const double cellWorld = 1310982 / 65536.0;
+        for (const auto& o : m.scenery)
+            if (o.type >= 0xD0 && o.type <= 0xDF)
+                if (const int b = bandOf(o.x / cellWorld); b >= 0) out[size_t(b)][2] += 1;
+        for (int b = 0; b < 3; b++)
+            for (int k = 0; k < 3; k++) out[size_t(b)][size_t(k)] /= std::max(1, cells[size_t(b)]);
+        return out;
+    };
+    const wow::procmap::Made seven = wow::procmap::Make(request(7));
+    const auto s7 = bands(seven);
+    CHECK(s7[0][0] > 0.5);                       // fields where the earth has fields
+    CHECK(s7[1][0] < 0.05 && s7[2][0] < 0.05);    // and not elsewhere
+    CHECK(s7[1][1] > 0.15);                      // crags where it's rock
+    CHECK(s7[0][1] < 0.05 && s7[2][1] < 0.05);
+    CHECK(s7[2][2] > s7[0][2] * 4 && s7[2][2] > s7[1][2] * 4);     // the woods where it's woods
+    const wow::procmap::Made again = wow::procmap::Make(request(7));
+    CHECK(again.atm == seven.atm && again.scenery.size() == seven.scenery.size());
+    // mapgen=6 never looks at the cover: the same with it or without
+    wow::procmap::Request six = request(6), bare = request(6);
+    bare.frame.cover.clear();
+    CHECK(wow::procmap::Make(six).atm == wow::procmap::Make(bare).atm);
+}
+
+// (round 652, mapgen=9, the owner: "Improve maps first") the same earth as round 646's: the crags stand up where the
+// earth has rock, the ground changes class between neighbours less often (broader patches), and the fields and the
+// crags stay where the earth puts them; mapgen=8's maps the same as before
+TEST("procmap: crags raised on rock, broader patches (mapgen=9, round 652)")
+{
+    const int w = 40, h = 40;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 3), relief(labels.size(), 90), cover(labels.size(), 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            if (x >= 34) { labels[i] = 0; continue; }
+            cover[i] = x < 12 ? 2 : x < 22 ? 4 : 5;
+        }
+    wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.0, 1.0);
+    wow::procmap::AddCover(f, cover, w, h);
+    auto make = [&](int version) {
+        wow::procmap::Request q;
+        q.seed = 0x5EED652;
+        q.width = 97;
+        q.height = 97;
+        q.coastal = true;
+        q.version = version;
+        q.frame = f;
+        return wow::procmap::Make(q);
+    };
+    const wow::procmap::Made eight = make(8), nine = make(9);
+    auto pxOf = [&](double cx) { return f.x0 + (cx + 0.5) / 96.0 * f.width; };
+    // the rock band's mean height (its land vertices), the fields band's share of fields, and how often two neighbouring
+    // land cells (not water, road or rock) differ in class
+    auto measure = [&](const wow::procmap::Made& m, double& rockHeight, double& fields, double& changes) {
+        double hs = 0;
+        int hn = 0;
+        for (int y = 0; y < 97; y++)
+            for (int x = 0; x < 97; x++)
+            {
+                const double px = pxOf(x - 0.5);
+                if (px >= 14 && px < 19 && m.land.heights[size_t(y) * 97 + size_t(x)] > 0) { hs += m.land.heights[size_t(y) * 97 + size_t(x)]; hn++; }
+            }
+        rockHeight = hs / std::max(1, hn);
+        int fc = 0, fn = 0, diff = 0, pairs = 0;
+        auto plain = [](int k) { return k >= 4 && k != 8 && k != 9 && k != 10 && k != 12 && k != 13; };
+        for (int y = 0; y < 96; y++)
+            for (int x = 0; x < 96; x++)
+            {
+                const int k = m.atm[size_t(y) * 96 + size_t(x)] & 15;
+                if (pxOf(x) < 11 && k > 3) { fn++; fc += k == 6 || k == 14; }
+                if (x + 1 < 96 && plain(k))
+                {
+                    const int r = m.atm[size_t(y) * 96 + size_t(x) + 1] & 15;
+                    if (plain(r)) { pairs++; diff += r != k; }
+                }
+            }
+        fields = double(fc) / std::max(1, fn);
+        changes = double(diff) / std::max(1, pairs);
+    };
+    double h8, f8, c8, h9, f9, c9;
+    measure(eight, h8, f8, c8);
+    measure(nine, h9, f9, c9);
+    CHECK(h9 > h8 + 10.0);          // the crags stand up
+    CHECK(f9 > 0.5);                // fields where the earth has fields
+    CHECK(c9 < c8);                 // broader patches
+    CHECK(nine.classCells[8] + nine.classCells[9] > 0);
+    CHECK(make(9).atm == nine.atm); // the same each time
+}
+
+// (round 653, mapgen=10, the owner: "Improve maps more") the classes tidied as the originals': no piece of rock smaller
+// than 8 cells, of brown or meadow than 16, of farmland (fields and ploughland) than 150 unless it holds a way in;
+// and the land more level than mapgen=9's (the originals' a third level)
+TEST("procmap: the classes tidied, the land more level (mapgen=10, round 653)")
+{
+    for (const uint64_t seed : { 0x5EED653ull, 0x5EED654ull, 0x5EED655ull })
+    {
+        auto make = [&](int version) {
+            wow::procmap::Request q;
+            q.seed = seed;
+            q.width = 129;
+            q.height = 129;
+            q.coastal = true;
+            q.version = version;
+            return wow::procmap::Make(q);
+        };
+        const wow::procmap::Made nine = make(9), ten = make(10);
+        const int CW = 128, CH = 128;
+        auto groupOf = [](int k) { return k == 8 || k == 9 ? 1 : k == 6 || k == 14 ? 2 : k == 7 ? 3 : k == 15 ? 4 : 0; };
+        auto smallest = [&](const wow::procmap::Made& m, int group) {
+            std::vector<int> seen(size_t(CW) * size_t(CH), 0);
+            int least = 1 << 30;
+            for (size_t s0 = 0; s0 < seen.size(); s0++)
+            {
+                if (seen[s0] || groupOf(m.atm[s0] & 15) != group) continue;
+                std::vector<size_t> st{ s0 };
+                seen[s0] = 1;
+                int n = 0;
+                while (!st.empty())
+                {
+                    const size_t c = st.back();
+                    st.pop_back();
+                    n++;
+                    const int x = int(c % CW), y = int(c / CW);
+                    for (const auto& [dx, dy] : { std::pair<int, int>{ 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } })
+                    {
+                        const int ax = x + dx, ay = y + dy;
+                        if (ax < 0 || ay < 0 || ax >= CW || ay >= CH) continue;
+                        const size_t j = size_t(ay) * CW + size_t(ax);
+                        if (!seen[j] && groupOf(m.atm[j] & 15) == group) { seen[j] = 1; st.push_back(j); }
+                    }
+                }
+                least = std::min(least, n);
+            }
+            return least;
+        };
+        CHECK(smallest(ten, 1) >= 8);
+        CHECK(smallest(ten, 3) >= 16);
+        CHECK(smallest(ten, 4) >= 16);
+        auto level = [&](const wow::procmap::Made& m) {
+            int flat = 0, land = 0;
+            for (uint8_t b : m.atm)
+                if ((b & 15) > 3) { land++; flat += (b >> 4) == 0; }
+            return double(flat) / std::max(1, land);
+        };
+        CHECK(level(ten) > level(nine));
+        CHECK(make(10).atm == ten.atm);
+    }
+}
+
+// (round 654, mapgen=11, the owner: "Hills and cliffs first"; "the same way the original has a special stepped circle in
+// the grampian mountains and the humans a big river") a few big hills with a scarp of slope 6 and more (no map before
+// had a cell over 4); a Martian home on a level ring stepped down 28 at a time; a Human home with a broad river past
+// its HQ, the HQ dry; mapgen 10 the same with or without a home
+TEST("procmap: big hills, cliffs, and the homes as London and the Grampians (mapgen=11, round 654)")
+{
+    for (const uint64_t seed : { 0x5EED654ull, 0x5EED655ull, 0x5EED656ull })
+    {
+        auto make = [&](int version, int capital) {
+            wow::procmap::Request q;
+            q.seed = seed;
+            q.width = 161;
+            q.height = 161;
+            q.coastal = true;
+            q.version = version;
+            const double cw = q.cell / 65536.0;
+            const int hx = int(80 * cw), hy = int(70 * cw);
+            q.keepDry.push_back({ hx, hy, 4 });
+            q.sites.push_back({ hx, hy, capital == 1 ? 278 : 830 });
+            q.roadEnds.push_back({ hx, hy });
+            q.keepDry.push_back({ int(6 * cw), int(80 * cw), 6 });
+            q.roadEnds.push_back({ int(6 * cw), int(80 * cw) });
+            q.capital = capital;
+            q.capitalX = hx;
+            q.capitalY = hy;
+            q.capitalReach = int(6 * cw);
+            return wow::procmap::Make(q);
+        };
+        auto steepest = [](const wow::procmap::Made& m) {
+            int most = 0;
+            for (uint8_t b : m.atm) if ((b & 15) > 3) most = std::max(most, b >> 4);
+            return most;
+        };
+        const wow::procmap::Made ten = make(10, 0), eleven = make(11, 0);
+        CHECK(steepest(ten) <= 4);
+        CHECK(steepest(eleven) >= 6);
+        CHECK(make(11, 0).atm == eleven.atm);
+        CHECK(make(10, 1).atm == ten.atm);      // (a home is nothing to mapgen 10)
+        // the Grampians: the plateau level, each ring 28 lower than the one inside it (most of the way round: a road
+        // climbing it, or the sea, takes a few places)
+        const wow::procmap::Made mars = make(11, 2);
+        CHECK_EQ(mars.capitalRings, 3);
+        const int W = 161, cx = 80, cy = 70;
+        auto at = [&](const wow::procmap::Made& m, int x, int y) { return int(m.land.heights[size_t(y) * W + size_t(x)]); };
+        const int top = at(mars, cx, cy);
+        CHECK(top > 84);
+        auto round = [&](double r, int want) {
+            int same = 0, dry = 0;
+            for (int k = 0; k < 24; k++)
+            {
+                const double a = 6.283185307179586 * k / 24;
+                const int x = cx + int(std::lround(r * std::cos(a))), y = cy + int(std::lround(r * std::sin(a)));
+                if (!at(mars, x, y)) continue;
+                dry++;
+                same += at(mars, x, y) == want;
+            }
+            return dry ? double(same) / dry : 1.0;
+        };
+        CHECK(round(8.0, top) >= 0.75);
+        const double R0 = 14.0;     // (the reach is 6 cells: the plateau's least, 14)
+        for (int k = 1; k <= 3; k++) CHECK(round(R0 + (k - 1) * 4 + 2, top - 28 * k) >= 0.6);
+        // London: water within 30 vertices of the HQ, the HQ itself dry
+        const wow::procmap::Made london = make(11, 1);
+        CHECK(london.capitalRiver > 100);
+        CHECK(at(london, cx, cy) > 0);
+        bool water = false;
+        for (int y = cy - 30; y <= cy + 30 && !water; y++)
+            for (int x = cx - 30; x <= cx + 30; x++)
+                if (x >= 0 && y >= 0 && x < W && y < W && !at(london, x, y)) { water = true; break; }
+        CHECK(water);
+    }
+}
+
+// (round 651, phase 16's gates) the match measure: a map made matching its frame agrees with it, the same map against
+// the frame turned a quarter much less; a frame all land against a map with
+// water gets no coast distance (its coast on one only), and the map's thin water (its rivers) isn't counted as coast
+TEST("procmap: the match measure of a map against its war map frame (round 651)")
+{
+    const int w = 40, h = 40;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 3), relief(labels.size(), 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            const size_t i = size_t(y) * size_t(w) + size_t(x);
+            relief[i] = uint8_t(40 + 4 * x);           // rising to the east, toward the sea
+            if (x >= 28) labels[i] = 0;
+        }
+    const wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.0, 1.0);
+    wow::procmap::Request q;
+    q.seed = 0x5EED651;
+    q.width = 97;
+    q.height = 97;
+    q.coastal = true;
+    q.version = 8;
+    q.frame = f;
+    const wow::procmap::Made made = wow::procmap::Make(q);
+    const wow::procmap::MatchMeasure m = wow::procmap::MatchFrame(f, made.land);
+    CHECK(m.landAgree > 85.0);
+    CHECK(m.coastDistance >= 0.0 && m.coastDistance < 0.15 * f.width);
+    CHECK(m.relief > 0.3);
+    CHECK_EQ(wow::procmap::MatchFrame(f, made.land).landAgree, m.landAgree);     // the same each time
+    // the frame turned a quarter (it's square: its sea, east and past the earth's west edge, then north and south):
+    // the made map agrees much less
+    CHECK_EQ(f.width, f.height);
+    wow::procmap::Frame other = f;
+    for (int y = 0; y < f.height; y++)
+        for (int x = 0; x < f.width; x++)
+            other.land[size_t(y) * size_t(f.width) + size_t(x)] = f.land[size_t(x) * size_t(f.width) + size_t(y)];
+    const wow::procmap::MatchMeasure o = wow::procmap::MatchFrame(other, made.land);
+    CHECK(o.landAgree < m.landAgree - 20.0);
+    CHECK(o.coastDistance > m.coastDistance);
+    // a frame all land against the map with its sea: the coast is on the map's side only
+    wow::procmap::Frame dry = f;
+    std::fill(dry.land.begin(), dry.land.end(), uint8_t(1));
+    CHECK_EQ(wow::procmap::MatchFrame(dry, made.land).coastDistance, -1.0);
+    // a map all land but a river two cells wide down its middle against the all-land frame: no coast either side
+    wow::landmaker::Land river = made.land;
+    const int CW = river.width - 1, CH = river.height - 1;
+    for (int r = 0; r < CH; r++)
+        for (int c = 0; c < CW; c++) river.atm[size_t(r) * size_t(CW) + size_t(c)] = uint8_t(c == CW / 2 || c == CW / 2 + 1 ? 1 : 4);
+    const wow::procmap::MatchMeasure rv = wow::procmap::MatchFrame(dry, river);
+    CHECK(rv.landAgree > 95.0);
+    CHECK_EQ(rv.coastDistance, 0.0);
+}
+
+// (round 647, phase 2) the earth's railways on the battle map: the frame keeps the pieces over it, in its own pixels;
+// FrameRailsWorld turns them to world units inside the map, a point about every 30; and a railway laid over a map clears
+// the buildings and tree circles from its bed and leaves the rest (the owner: "I found a building on the railway")
+TEST("procmap: the earth's railways cut out for a battle map, and cleared of buildings (round 647)")
+{
+    const int w = 40, h = 40;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 2), relief(labels.size(), 90);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) labels[size_t(y) * size_t(w) + size_t(x)] = x >= 29 ? 0 : (y >= 10 && y < 30) ? 3 : 2;
+    wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.2, 1.0);
+    CHECK(!f.Empty());
+    // a line straight across the earth along row 20 (through the sector), one far away (row 2), one along row 20 that
+    // lies wholly east of the frame (over the sea)
+    std::vector<std::array<double, 2>> across, away, shy;
+    for (int x = 0; x <= 39; x++) across.push_back({ x + 0.5, 20.5 });
+    for (int x = 0; x <= 39; x++) away.push_back({ x + 0.5, 2.5 });
+    for (int x = 33; x <= 39; x++) shy.push_back({ x + 0.5, 20.5 });
+    wow::procmap::AddRails(f, { across, away, shy });
+    CHECK_EQ(f.rails.size(), size_t(1));
+    if (f.rails.size() == 1)
+        for (const auto& [x, y] : f.rails[0])
+        {
+            CHECK(x >= -2 && y >= -2 && x <= f.width + 2 && y <= f.height + 2);
+            CHECK(std::abs(y - (20.5 - f.y0)) < 1e-9);
+        }
+    const int32_t cell = 1310982;
+    const double cw = cell / 65536.0, size = 96 * cw;
+    const auto world = wow::procmap::FrameRailsWorld(f, 97, 97, cell);
+    CHECK_EQ(world.size(), size_t(1));
+    if (world.size() == 1)
+    {
+        const auto& run = world[0];
+        CHECK(run.size() >= 10);
+        for (const auto& [x, y] : run) CHECK(x >= 8 - 1e-6 && y >= 8 - 1e-6 && x <= size - 8 + 1e-6 && y <= size - 8 + 1e-6);
+        // from where it starts (the earth's pixel 0.5, by the map's west edge) to the map's east edge (it goes on past
+        // the frame), its points 30 apart or a little less
+        const double sx = 96 * cw / f.width;
+        CHECK(std::abs(run.front().first - (0.5 - f.x0) * sx) < 1e-6 && run.back().first > size - 9);
+        for (size_t k = 1; k < run.size(); k++)
+        {
+            const double d = std::hypot(run[k].first - run[k - 1].first, run[k].second - run[k - 1].second);
+            CHECK(d > 15 && d <= 30.0001);
+        }
+    }
+    // no rails, none; an empty frame, none
+    wow::procmap::Frame bare = f;
+    bare.rails.clear();
+    CHECK(wow::procmap::FrameRailsWorld(bare, 97, 97, cell).empty());
+    // ClearOfLines: a railway along y = 400; a building on it and a tree circle by it go, a building 200 away, a tree
+    // circle 100 away and a bush on the line stay
+    wow::railways::Line line;
+    for (int x = 0; x <= 20; x++) line.points.push_back({ x * 50.0, 400.0 });
+    std::vector<wow::SceneryObject> list(5);
+    list[0].type = 240; list[0].x = 300; list[0].y = 410;
+    list[1].type = 0xD0; list[1].x = 500; list[1].y = 440;
+    list[2].type = 240; list[2].x = 300; list[2].y = 600;
+    list[3].type = 0xD0; list[3].x = 500; list[3].y = 500;
+    list[4].type = 0x70; list[4].x = 600; list[4].y = 400;
+    CHECK_EQ(wow::railways::ClearOfLines(list, { line }, 60.0, cw), size_t(2));
+    CHECK_EQ(list.size(), size_t(3));
+    if (list.size() == 3)
+    {
+        CHECK_EQ(list[0].y, 600);
+        CHECK_EQ(list[1].y, 500);
+        CHECK_EQ(int(list[2].type), 0x70);
+    }
+    CHECK_EQ(wow::railways::ClearOfLines(list, {}, 60.0, cw), size_t(0));
+}
+
+// (round 645, phase 2) the earth's towns and roads on the battle map: the frame keeps the places and the roads on it,
+// and mapgen=6 lays a road along the earth's and its settlement at the earth's place (and no others)
+TEST("procmap: the earth's towns and roads carried onto the battle map (round 645)")
+{
+    // an earth of 40 x 40 pixels: the sector rows 10-29 west of x 29, other land round it, the sea east of it; a road
+    // along row 18 from the west edge to a village at 14,18
+    const int w = 40, h = 40;
+    std::vector<uint8_t> labels(size_t(w) * size_t(h), 2), relief(labels.size(), 90);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) labels[size_t(y) * size_t(w) + size_t(x)] = x >= 29 ? 0 : (y >= 10 && y < 30) ? 3 : 2;
+    std::vector<int32_t> road;
+    for (int x = 0; x <= 14; x++) road.push_back(int32_t(18 * w + x));
+    wow::procmap::Frame f = wow::procmap::FrameOf(labels, relief, w, h, 3, 1.2, 1.0);
+    wow::procmap::AddTowns(f, { { 14, 18, 1 }, { 39, 39, 2 } }, { road }, w, h);
+    CHECK_EQ(f.places.size(), size_t(1));       // (the one off the frame left out)
+    CHECK_EQ(f.roads.size(), size_t(1));
+    if (f.places.size() == 1)
+    {
+        CHECK_EQ(f.places[0].kind, 1);
+        CHECK(std::abs(f.places[0].x - (14 - f.x0 + 0.5)) < 1e-9);
+    }
+    auto request = [&](int version) {
+        wow::procmap::Request q;
+        q.seed = 0x5EED645;
+        q.width = 97;
+        q.height = 81;
+        q.coastal = true;
+        q.version = version;
+        q.frame = f;
+        return q;
+    };
+    const wow::procmap::Made six = wow::procmap::Make(request(6));
+    CHECK_EQ(six.settlements, 1);
+    // the road: along the row from the west edge, nearly every column of it has road within three cells
+    const double rowC = (18 - f.y0 + 0.5) / f.height * 80.0, endC = (14 - f.x0 + 0.5) / f.width * 96.0;
+    int roadCols = 0, cols = 0;
+    for (int x = 1; x < int(endC) - 2; x++)
+    {
+        cols++;
+        bool road10 = false;
+        for (int y = int(rowC) - 3; y <= int(rowC) + 3; y++) road10 |= (six.atm[size_t(y) * 96 + size_t(x)] & 15) == 10;
+        roadCols += road10;
+    }
+    CHECK(roadCols >= cols * 9 / 10);
+    // the village within ten cells of the earth's place
+    if (!six.places.empty())
+        CHECK(std::hypot(six.places[0].first - endC, six.places[0].second - rowC) <= 11.0);
+    const wow::procmap::Made again = wow::procmap::Make(request(6));
+    CHECK(again.atm == six.atm && again.scenery.size() == six.scenery.size());
 }

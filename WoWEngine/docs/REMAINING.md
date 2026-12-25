@@ -1,5 +1,222 @@
 # What remains (round 369, the engine at update 364)
 
+## Now (round 656): London's river carried on (`mapgen=12`)
+
+(Round 656, the owner: "Carry London river on".) The Humans' home river is the earth's own main stream through the
+home, carried over its neighbours' maps to the sea. Left: `mapgen=11`-`12` tried in the game and measured with the
+game's files (survey, match, arena); slope 5 rarer than the originals'.
+
+## Round 655: procedural battle maps the default
+
+(Round 655, the owner: "Switch the default".) The menus' battle maps are `lands=5 landmatch=1`; old lines and the
+remixed choice as before. Left: `mapgen=11` tried in the game and measured again with the game's files (survey, match,
+arena); slope 5 rarer than the originals'; a home's river not carried on to its neighbours' maps (done round 656).
+
+## Round 654: big hills, sea cliffs, the homes as London and the Grampians (`mapgen=11`)
+
+(Round 654, the owner: "Hills and cliffs first".) Two to four big hills with steep scarps, cliffs on about half the
+open coast, a stepped plateau under the Martians' home and a river past the Humans'; the made earths' homes take the
+capitals' own plans; the game over can't be dodged, and an option keeps the war going after a capital falls. Not yet
+done: the survey, match and arena measured again against the originals (no game files in this round's container),
+and the whole tried in the game. Still left: slope 5 rarer than the originals' (about 1% to their 4%); a home's
+river doesn't run on to its neighbours' maps; the owner's eye and the switch to `lands=5 landmatch=1`.
+
+## Now (round 653): procedural maps tidier and calmer (`mapgen=10`); the switch is the owner's
+
+(Round 653, the owner: "Improve maps more".) No specks of rock, brown or meadow; fields in larger farmlands; smoother
+land with more level ground; rivers that bend; versions 1-9 unchanged. Measured again (the survey in range, the match
+as before, the arena over 36 seeds: 13 battles decided against 17 on the originals, the same result on 30 seeds (25 with mapgen=9) and the same side ahead on 35 (33)). Still unlike the originals: their few big, steep, shaded hills and sea cliffs. Left: the owner's
+eye and the switch to `lands=5 landmatch=1`.
+
+## Now (round 652): procedural maps nearer the originals (`mapgen=9`); the switch is the owner's
+
+(Round 652, the owner: "Improve maps first".) Fields in large blocks of their own colour, broader patches of grass,
+crags standing on the earth's rock, winding necks with ragged ends; versions 1-8 unchanged. The gates measured again
+(the survey in range, the match's coast closer, the arena over 36 seeds: 14 battles decided against 17 on the originals (as in round 651), the same result on 25 seeds (29 before) and the same side ahead on 33 (34)). Left: the owner's eye on the new gallery and the switch to
+`lands=5 landmatch=1` (and whether `shape=1` earths keep Remixed).
+
+## Now (round 651): phase 16 prepared; the switch is the owner's
+
+(Round 651, the owner: "Prepare phase 16".) The gates measured: the survey on five earths (every measure but the
+sites in range), the new match measure (88-92% of land agrees), the arena (14 of 36 decided against 17 on the
+originals, the same result on 29), the gallery; determinism on Windows and macOS runs in CI when pushed. Left: the
+owner's eye on the gallery and the switch to `lands=5 landmatch=1` (and whether `shape=1` earths keep Remixed).
+
+## Now (round 650): battle maps made faster; phase 14 done
+
+(Round 650, the owner: "Start phase 14".) Every battle map's ground painted on threads, byte for byte the same maps;
+the largest procedural map 0.72 s on four cores; the log times each map. Phase 14 done. Left: 16 (making procedural
+maps the default), the owner's decision.
+
+## Now (round 649): procedural maps for WoW.exe; phase 13 done
+
+(Round 649, the owner: "Finish phase 13".) Pack for the original game and `wowdump --package` make procedural maps from a
+`lands=5` line (each sector's own scenery and mini-maps, within the original's limits). Phase 13 done. Left: 14 (speed,
+threads, caching) and 16 (the default switch, the owner's).
+
+## Now (round 648): make this sector again
+
+(Round 648, the owner: "Start phase 13".) Phase 13 begun: a procedural sector's map made again from a sub-seed (`sectorseed=`, Alt and
+the wheel over the sector on the menus' earth); the battle map editor's ground and scenery edits checked on procedural
+maps. Phase 13 left: dump as a mod and `--package` for WoW.exe with procedural maps; then 14 and 16.
+
+## Now (round 647): the war map's railways on the battle maps; none built on
+
+(Round 647, the owner: "not bad at all, I found a building on the railway so that is something to watch for but yes continue!") Phase 2's railways: `warmap::EarthRailways` lays each between two neighbouring sectors'
+chief towns over the earth, the war map draws them and the battle maps lay the same line (`mapgen=8`); and every
+battle map clears the buildings and trees from a railway's bed as it loads (`railways::ClearOfLines`), which a
+building left by an original or remixed map stood on. Phase 2 done; next 13, 14 and 16.
+
+## Now (round 646): the war map's land cover on the battle maps
+
+(Round 646, the owner: "Continue phase 2".) Phase 2's land cover: `warmap::LandCover` gives each earth pixel grass, fields,
+heath, rock, woods or meadow, the battle maps lay their ground and woods by it (`mapgen=7`) and the war map tints its
+land by it. Phase 2 left: the railways moved onto the roads' places; then 13, 14 and 16.
+
+## Now (round 645): the war map's towns and roads on the battle maps
+
+(Round 645, the owner: "excellent work, repo updated, continue".) Phase 2's towns and roads: `warmap::TownsAndRoads` places about three settlements a sector and
+joins them, the battle maps lay them (`mapgen=6`) and the war map draws them. Phase 2 left: the land cover (the
+earth's fields, heath, rock and woods, so the battle maps' ground agrees with it) and the railways moved onto the
+roads' places; then 13, 14 and 16.
+
+## Now (round 644): the war map's rivers on the battle maps
+
+(Round 644, the owner: "yes move on to the procedural work next finish it up".) Phase 2 begun: the earth's rivers (`warmap::RiverFlow`) are carved by every procedural battle map
+under them (`mapgen=5`), the war map draws the same ones, and neighbours agree at their border. Next in phase 2: the
+land cover, the towns and the roads on the earth (so the battle maps' towns and roads are the war map's too), then
+13, 14 and 16.
+
+## Now (round 643): measured, pinned, bases clear
+
+(Round 643, the owner: "yes move on to the procedural work next finish it up".) Phase 1's `--mapgen-check` measures the made maps against the 30 originals (all ground and woods
+measures within their range; averages close, grass a little high and rock and shore a little low); phase 11's
+sites: no road across a base's ground (`mapgen=4`), 97% usable against the originals' 77%; phase 15: every
+generator pinned in the tests on all three platforms, the land in the network check. Next: the earth layers
+(phase 2: rivers, towns and roads on the war map that the battle maps take), then 13, 14 and 16 (the default is the
+owner's to switch after a look at a gallery).
+
+## Now (round 642): ways in joined, railways, docks
+
+(Round 642, the owner: "work through each one bye one until done".) Done, each in `mapgen=3`: the ways in and sites kept on the main land (a headland, then
+a broad neck; the arena's stranded machine of round 641 is gone, its seed's last attacker now a builder holding at
+its way in, which the defenders never look for: the AI's, not the land's); railways known to the generator, kept
+clear and bridged or embanked over water; docks on open water by coastal towns. Walls and fences: none, as the
+originals have none as scenery. Still to do in phase 7-8: stations placed with the made railways by default (the
+"Stations on every railway" option does it today), settlements taken from the war map's own towns (phase 2),
+`--mapgen-check` (phase 1), then 13-16.
+
+## Now (round 641): procedural settlements and bridges
+
+(Round 641, the owner: "keep going with the next phases, villages and roads, buildings could all be procedurally
+done rather than copied from the originals".) Phase 8 has its first pass (`mapgen=2`): farms, villages and a town
+laid out by rules, landmarks, bridges where roads cross water (docs/PROCEDURAL-MAPS.md 4a and 4b). Still to do for
+it: walls and fences round farms and churchyards, docks and cranes on a town's waterside, railways and their
+stations and bridges (447), settlements taken from the war map's own towns (phase 2), and a check of how the AI's
+bases sit among the houses over many seeds. Found in round 641's arena runs and older than it (the same land with `mapgen=1`): a `kind=battle` map made without an earth can leave a way in on an island joined by a thin causeway (`JoinLand`), where a large unit finds no route (sector 4, seed 4F2A-91C3-0001-2: one Martian machine left at cell 247,161, undecided at tick 14000); its ways in want phase 3's edge-facing rule without an earth too. The arena now prints "arena last units" (type@cell) for a side down to three. Then `--mapgen-check` (phase 1), the earth layers (phase 2) and 13-16.
+
+## Now (round 640): procedural battle maps, first pass
+
+(Round 640, the owner: "lay out a long task list and work through as many phases as you can".) `lands=5` plays: phases 0, 3, 4-7, 9, 10 and 12 have a first pass and
+phase 1 its survey (docs/PROCEDURAL-MAPS.md section 4a). Next, in order: `--mapgen-check` scoring a made map against
+the originals (phase 1); the war map's own rivers, towns and roads as earth layers (phase 2) so the battle maps can
+carry them; towns and villages (phase 8); bridges and railways (phase 7); then the editors, speed and the default
+switch (13-16).
+
+## Now (round 639): the plan for procedural battle maps
+
+(Round 639, the owner asked for "a long and detailed plan to making accurate battlemap procedural generation" with
+the war map and battle maps matching, procedural as the default and today's remix kept as a toggle.) The plan is
+docs/PROCEDURAL-MAPS.md (TASKLIST A6r): phases 0-16, about 37 rounds; nothing built yet. Phase 0 (the toggle and the
+stand-in pipeline) is the next step when the owner says go.
+
+## Now (round 638): defences under construction
+
+(Round 638, Darth1138: "When I place standard buildings down, they are shown as properly unbuilt, with only the base of the building there. However, with defences, they are shown as completely built, just unable to fire until they are 'built' by the digging mechanism/sappers lorry"; the owner: "Which I believe is the case as I encountered a turret spawning complete and still able to face enemies but unable to shoot.") An unfinished emplacement now has only its base: no turret, guns or
+parts until it's built (the original's 0x48F7C0). TASKLIST R16 done.
+
+## Now (round 637): players' reports: the voice after taking a sector, saving
+
+(Round 637, Darth1138: "Okay, now the opposite problem has happened with this new update. Whenever I take a enemy sector, it reports that the 'enemy' attack has been repelled. It does correctly state when a controlled sector has been lost"; bowenwxm: "My games don't appear to be saving, just put an hour into my first "proper" playthrough and come back to it and it's not in my saves folder or available in the menu."; the owner: "lets check a few things such as ensuring that it auto-saves when exiting a battlemap, like the original does".) The voice fixed (the holder as the battle began);
+the window's close saves; a failed save is shown. Asked of the players: what "defences are placed prebuilt" means
+(Darth1138, with a picture and WoWEngine.log), and for bowenwxm, where the game is installed, how the game was left
+and the "Saving game to slot" lines of WoWEngine.log.
+
+## Now (round 636): ready for v0.3.5
+
+(Round 636, the owner: "can you update release notes md accordingly for the next release, version numbers and all, look around and do one last tidy up as well for any documentation that might still be on the previous version number etc".) docs/RELEASE-NOTES.md is v0.3.5's (what's new since v0.3.4) and
+docs/RELEASE-STEPS.md the steps for it; the version stays 0.3.5 (CMakeLists.txt), update 636. Next: the owner runs the
+release (RELEASE-STEPS.md); once it's out, the version goes to 0.3.6.
+
+## Now (round 635): a message box lets go of the mouse
+
+(Round 635, the owner: "while I was moving the warmaps minimap around a notification popped about a battle and I got stuck between a notification and moving around on the minimap, the notification should take priority and the moving around on the minimap be released".) Done: WarMap::ReleaseHolds as a box, a question or an information page opens; the
+battle map's end box does the same. Checked headless against the build before (the drag no longer outlives the box).
+
+## Now (round 634): Auto Resolve by strength; the large map's dots
+
+(Round 634, the owner: "did we also look at the auto resolve, apparently 2 ironclads in human vs human lost against a truck which shouldnt happen, how does auto resolve in battles work out strength etc".) Auto Resolve and the war map's unfought battles go to the stronger side by the
+original's AI.ojd strength (0x441E70), not the head count of battle units. The large map's (M) dots are in place again. Next: a measured check in the arena of
+the closest pairings (a full group of top-mark lorries against two first-mark ironclads is near even by the weights).
+
+## Now (round 633): every key can be moved
+
+(Round 633, the owner: "everything should always be rebindable because of accessibility generally".) The Keys menu's "Every key" pages move any key the game reads, everywhere, before each
+screen's own bindings; modifiers and left / right clicks included. Nothing is fixed. Next: hand checks of the
+modifier moves (a real keyboard, which a script can't hold), then the release path.
+
+## Now (round 632): walk about's and the editors' keys rebindable
+
+(Round 632, the owner: "go ahead with round 632"; "in the long run every key should be rebindable".) Walk about (27
+actions) and the earth drawing (17) have groups of their own on the Keys pages; F8, F9 and X join the battle map's,
+Delete and Insert the battle map editor's. Still fixed: Escape, Ctrl+digit groups, the drawing's Ctrl+Z / Ctrl+Y, and
+the earth editor's own screen (Left / Right, Backspace, E, V, R, N), its rows being its settings rather than actions.
+
+## Now (round 631): war map zoom; the clock's speeds
+
+(Round 631, the owner: "go ahead with round 631"; "could you check the time as the user says they think it might run
+slower or different to the original".) The war map zooms (+, -, wheel, Z) and its clock uses the original's speed
+table (0x4BA470: 0-4 then 6-16 hours a second) over "Game Frequency". Next: the rest of the keys rebindable (walk
+about, the editors' fixed keys).
+
+## Now (round 630): the electric fence's wires hidden at wiring
+
+(Round 630, the owner: "we will also need to do the hiding of the wires after all of this".) A finished Martian post
+wired with no Power Plant started hides its lines until its first update (0x48BE30's 0x48C36B), the last provisional
+point of round 628. Next: war map zoom, and the rest of the keys rebindable (walk about, the editors' fixed keys).
+
+## Now (round 629): the options from the player's notes
+
+(Round 629, the owner: "3 are worthwhile additional options".) Lock the mouse and smooth key scrolling in Display
+Settings; the clock speeds on the Keys pages; Original Options under Modern Gameplay. Next (round 630, the owner: "we
+will also need to do the hiding of the wires after all of this"): the electric fence's wires hidden for an update
+when it's wired with no Power Plant (0x48C650's first pass). Later: war map zoom, and the rest of the keys.
+
+## Now (round 628): another player's notes, the faithful fixes
+
+(Round 628, the owner: "2 needs fixing", "7 fixing this is also worthwhile", "8 that definitely needs fixing then".)
+The Power Plant powers the electric fences; units reach their route's end on the next visit; retreat moves the
+counters as the original does, with the arrows' tooltip; the resource bars can be clicked; the battle map uses
+Scroll Speed. Next (round 629): a mouse lock option, smooth key scrolling, rebindable keys (the speed keys first),
+and an "Original Options" page under Modern Gameplay for the useful registry settings. Later: war map zoom.
+
+## Now (round 627): the seasonal touches always on
+
+(Round 627, the owner: "My thinking is just strip that ini option altogether, heck its one day a year, it doesnt need to be an ini option. So make sure the ini gets updated on a reinstall etc as well.") The [Modern] "Seasonal touches" setting is gone; its line leaves the ini at the next start,
+an install or reinstall and Restore Defaults. Next: another player's bug reports and suggestions.
+
+## Now (round 626): losing a capital loses the war on every earth
+
+(Round 626, the owner: "Losing the capital is losing the game I believe, so we also need to check and match that behaviour in such a way that it matches the original game behaviour.") Checked: taking either side's home in battle ends the war, as in the original; with
+the homes moved or on a made earth, the ending is now the right one (it had shown DEFEAT for a win). The voice
+after a battle now says Attack failed or Invaders repelled when the sector didn't change hands (a player's report).
+
+## Now (round 625): a Command Post on the capitals' maps
+
+(Round 625, a player's report: "One thing of note is that the battlemap which in the OG game contains the capital sector (London/Grampian Mountains) somehow prevents me from building anything like a Command Post when unoccupied.") The capital's own building is now asked for only in the side's own home, so a
+sector fighting on London's or the Grampians' map elsewhere builds an ordinary command post. Nothing else on the list
+changed (round 624's "Now" still holds).
+
 ## Now (round 624): the network password; the task list and the documentation checked
 
 (Round 624, the owner: "go ahead with N5 and then make sure the task list is kept up to date and check over all of the documentation accordingly as well, including the main readme section 15".) Network matches have an optional password (TASKLIST N5), sent only as a hash

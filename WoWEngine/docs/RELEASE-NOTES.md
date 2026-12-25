@@ -20,6 +20,12 @@ too (the music to FLAC, Dat.wow packed); the row goes away once there's nothing 
 
 ## What's new since v0.3.5
 
+- **Procedural battle maps** (now the default on made earths): whole battle maps made from the seed, with hills,
+  rivers, coasts, towns, roads, railways and landmarks that follow the war map and carry on from one sector to the
+  next. Alt and the mouse wheel give a sector another map.
+- **Losing the capital ends the game** is now an option (on, as the original).
+- **More fixes**: a won attack is reported as won; a defence under construction shows only its base; closing the
+  window saves your campaign, and a save that can't be written says so.
 - **The 3D view on the graphics card**: a new renderer, with its own options. The 3D view also matches the battle's
   own view better.
 - **Map edit panel**: in the battle map editor, **Y** opens one panel to select, move, turn, replace, add and delete

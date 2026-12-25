@@ -180,7 +180,7 @@ namespace wow
         static const char* const Sections[] = { "Tweak", "Vehicles", "BattleMap", "Game" };
         static const char* const Gameplay[] = { "Upgraded buildings in battle", "Unlimited building", "Bridges stay broken",
                                                 "Bridge control", "Bridges fire back", "Enemy bases outlast their HQ",
-                                                "Building from the war map" };
+                                                "Building from the war map", "Losing the capital ends the game" };
         std::string out;
         for (const settingstable::Setting& s : settingstable::Settings)
         {
@@ -1156,7 +1156,8 @@ namespace wow
         if (n.step->Tick() + uint32_t(Delay) > n.submitted)
         {
             const uint32_t done = n.step->Tick() - 1;
-            const uint64_t check = done > 0 && done % ChecksumEvery == 0 ? (wm ? wm->Checksum() : bm->Checksum()) : 0;
+            // (round 643) a battle's with its land's hash mixed in (BattleMap::LandHash): different maps show at once
+            const uint64_t check = done > 0 && done % ChecksumEvery == 0 ? (wm ? wm->Checksum() : bm->Checksum() ^ bm->LandHash()) : 0;
             if (auto p = n.step->Submit(std::exchange(n.pending, {}), check))
             {
                 n.submitted = p->tick;
@@ -1513,7 +1514,14 @@ namespace wow
                 std::memcpy(&x, &h.x, 4);
                 std::memcpy(&y, &h.y, 4);
                 ids.insert(ids.end(), { h.ref, h.slot, x, y });
-                if (ids.size() >= 248) flush();
+                // (round 628) and where it was still going: the slot as -1 - slot, after its place
+                if (h.goal)
+                {
+                    std::memcpy(&x, &h.gx, 4);
+                    std::memcpy(&y, &h.gy, 4);
+                    ids.insert(ids.end(), { h.ref, -1 - h.slot, x, y });
+                }
+                if (ids.size() >= 240) flush();
             }
             flush();
         }

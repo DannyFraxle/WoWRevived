@@ -13,6 +13,8 @@
 // the original has the setting. Kept in the order the file is written: the engine's own sections, then the
 // player's, then the original's tuning.
 #pragma once
+#include <cctype>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <string>
@@ -84,6 +86,7 @@ namespace wow::settingstable
         { "Modern", "Sort saves", "0", "The Load menus' order: 0 by slot (the game's), 1 the newest game date first, 2 by campaign and then the newest first." },
         { "Modern", "More save slots", "1", "The Load and Save menus go past the game's five slots, in pages of five, up to 999." },
         { "Modern", "Battle zoom", "1", "Zoom on the battle map: +, -, the mouse wheel, R to reset." },
+        { "Modern", "War map zoom", "1", "Zoom on the war map: +, -, the mouse wheel, Z to reset (round 631)." },
         { "Modern", "Music holds as the original", "0", "1: the original's music: a step that finds a track playing stops it, and from then on the music holds\noff until the map changes (a resume from the menu does it, with [WoW Engine] \"Music plays on past the menus\" = 0). 0 (the default): the maps' music plays on throughout.\nThe music can always be turned off in Sound." },
         { "Modern", "Computer player depth", "0", "The battle's computer player: 0 the original's (the default, the bottom of the scale); 1 to 10 WoWEngine's\nown, choosing its targets and re-planning more the deeper it is (docs/ARENA.md). In Modern Gameplay, Computer\nplayer: a toggle for the original's and a slider for the depth. Part of the rules: a network match has none." },
         { "Modern", "Difficulty", "0", "The one base difficulty for every single-player game, skirmishes too: -2 the easiest, 0 the original's\n(the default), 2 the hardest. The computer's side's Enemy modifiers ([Tweak]: its armour, manufacture and research)\ntimes 0.7, 0.85, 1, 1.15 or 1.3. In Modern Gameplay, Difficulty. Part of the rules: a network match has none." },
@@ -124,6 +127,7 @@ namespace wow::settingstable
         { "Modern", "Carried in battle", "1", "1: land units that came into a battle on carriers start it aboard them, off the map, until the carrier is\ntold Unload (its right-click menu, or U) where it can set down: a Flying Machine over land, an Ironclad by the\nshore (round 573). A carrier destroyed takes its riders with it. 0: they deploy as any other units. Modern\nGameplay, Carrying." },
         { "Modern", "Riders drawn", "1", "(round 580) With Carried in battle: 1, the last unit aboard a carrier drawn as its own model, slung under a\nFlying Machine or Balloon, on an Ironclad's deck, with the count; 0, round 573's counter icon over the carrier.\nModern Gameplay, Carrying (the Carried units in battle row's third place)." },
         { "Modern", "Loaded carriers hold fire", "1", "1: a carrier with units aboard doesn't fire until it has set them down (round 573). 0: it fires as ever.\nModern Gameplay, Carrying." },
+        { "Modern", "Losing the capital ends the game", "1", "(round 654) 1: a side whose home sector is taken loses at once, as in the original, the ending coming before anything\nthat waited (no battle can be fought after it, which the original let slip). 0: the war goes on until a side holds\nno sector. Modern Gameplay; a network match plays by the host's." },
         { "Modern", "Homes on islands", "0", "0: a home dragged on the Skirmish menus' earth can't be dropped on a sector no land border joins to the\nlargest land (a lone island, the Isle of Man), where neither side could build up; a made earth always puts its\nhomes on its largest land (round 563). 1: any sector. On More choices of a war map." },
         { "Modern", "Drag homes on the map", "1", "1: on the Skirmish menus' earth (Map preview), a war map's dotted home sectors can be dragged to any\nother sector, the Humans' or the Martians' home moved (homes= in the seed line); dropped on the other side's home the\ntwo swap (round 563). 0: moved only by the More choices rows. On More choices of a war map." },
         { "Modern", "Map preview", "1", "1 (the default since round 558): the Skirmish menu and its More choices show the earth the game will play on in the menu's left margin\n(round 510, V034-PLAN.md 2.12): each sector in its side's colour at the start, a bar of the shares under it; a\nbattle its sector and where the attack comes from. Made earths appear once made. 0 none, as the original. (Round 560,\nTASKLIST U3) 1 laid out as the earth editor's: the menu moved aside, the earth larger in the room beside it, a double\nclick on a war map's earth opening its drawing; 2 the left margin, as round 510 had it (Display Settings)." },
@@ -138,7 +142,6 @@ namespace wow::settingstable
         { "Layout", "battle minimap", "0 0", "(round 505) The battle map's minimap moved right and down (not the big map, M), as war map panel." },
         { "Layout", "battle icons", "0 0", "(round 505) The battle map's group icons moved right and down together, as war map panel." },
         { "Modern", "Downloads in the game", "0", "1: the game's own menus offer the downloads the launcher's Options does (the HD movies on the Mods\npage, while they aren't in); 0: only the launcher offers them (round 432)." },
-        { "Modern", "Seasonal touches", "0", "1: small touches on their days (docs/CALENDAR.md: Santa hats and a line of cheer on the menus on 25 December, by this computer's own date); 0 off." },
         { "Modern", "Pods on made earths", "0", "1: the Martians' pods land on a Multiverse earth too, in the sectors nearest the Martians' home, as [Tweak] \"Pods\" and \"Pod Interval (hours)\" say (round 437); 0 none, as before." },
         { "Modern", "Menu scale", "100", "The size of the menus, in percent: 100 up to what the screen holds." },
         { "Modern", "Enhanced assets", "0", "WoWRevived's enhanced sprites (DAT\\extra\\HD), texture packs (TEXTURES) and PNG sprite overrides\n(README-OVERRIDE.txt, README-TEXTURE-PACKS.txt)." },
@@ -182,6 +185,8 @@ namespace wow::settingstable
         { "Modern", "Research done lines", "1", "(round 610) On the research screen, under Specifications: a finished item whose own line in TEXT.ojd is\nmissing, \"Unused\" or one of the 175 \"not used ...\" placeholders shows its information page's text instead, else\n\"Research finished for\" and its name; 0 the line as the original shows it. Research and Pods." },
         { "Modern", "Join replays", "1", "(round 578, V034-PLAN.md 5.14) Enter while a skirmish's replay plays takes it over from that moment: the\nrecord's orders so far stand, you play on, and the record goes on from there (Watch it again plays the\nwhole, joined). Off, a replay only plays." },
         { "Modern", "Pause key", "1", "(round 572, the owner: \"randomly pause an idle screen battle, or any old battle\") The Pause key holds any battle\nthat isn't a network match's (single player, a replay, a demo) and lets it go on; orders given meanwhile are\ncarried out when it goes on. Off, the key does nothing." },
+        { "Modern", "Lock mouse", "0", "(round 629, a player's notes) The pointer kept inside the game's window, so the edge of the screen scrolls the maps\nin a window or with a second screen: 0 never (the default), 1 while the war map or a battle map is up, 2 always." },
+        { "Modern", "Smooth key scrolling", "0", "(round 629, a player's notes: camera keys with inertia) 1: a scroll key held glides the war map and the battle\nmap, up to [Screen] \"Scroll Speed\" pixels an update (twice with Ctrl), easing to a stop when let go. 0 (the default):\neach press jumps, as the original." },
         { "Modern", "Demo battle music", "1", "The battle music plays in the demo battles, as in any battle (round 560); 0 they play without it." },
         { "Modern", "Demo battle quiet", "40", "Seconds a demo battle may go on with nothing hurt before the next one starts, so the demos show battles\nbeing fought (round 560); 0 each plays to its end." },
         { "Modern", "12 o'clock", "0", "The war map's finishing times show noon and midnight as 12pm and 12am (round 398); off, as the original,\n00pm and 00am." },
@@ -191,7 +196,7 @@ namespace wow::settingstable
         { "Modern", "Pod requests", "0", "A pod asked for in play (round 476; V034-PLAN.md 2.23): 0 none, as the original; 1 the pod at the end of a\nMartian vehicle factory's Build List (2: only once researched, \"Pods from Mars\" on its own page, \"Landing Pods\", at the\nend of General Enhancements, [Tweak] \"Pod research hours\", round 477), then a sector clicked on the war map for it to land in (the right button: drawn\nas the pods' rules say); it lands [Tweak] \"Pod request hours\" later with the pods' load. Not in a network game." },
         { "Modern", "Build List tips", "1", "The tool tip over a Build List's item or queue slot: 0 the name, as the original (with what it needs),\n1 the name and the type's description (the text of its information page; the default, the owner's choice, to help\nplayers learn the game), 2 the description alone (round 474)." },
         { "Modern", "Layered war map, Martians", "2", "A Multiverse earth's war map, as the Martians see it, painted in layers by height (1) or from blocks of\ntheir own map's red rock (0); 2 painted from the earth's relief in one piece, the Martians' own colours\nshaded by the hills and the sea by its depth, no seams (round 524, V034-PLAN.md 3.1a; wowdump --earth-picture). Colours, More colours, Made earths' look; 2 the default (round 613)." },
-        { "Modern", "Rivers on made earths", "0", "With Layered war map 2 (a made earth painted from its relief): its rivers, worked out from the relief (the\nhollows filled so every river reaches the sea): a pixel is a river where more than this many pixels of land drain\nthrough it, wider downstream; 3000 a good start, less for more rivers (round 525, V034-PLAN.md 3.1b). 0 none." },
+        { "Modern", "Rivers on made earths", "0", "With Layered war map 2 (a made earth painted from its relief): its rivers, worked out from the relief (the\nhollows filled so every river reaches the sea): a pixel is a river where more than this many pixels of land drain\nthrough it, wider downstream; 3000 a good start, less for more rivers (round 525, V034-PLAN.md 3.1b). 0 none, but on\nan earth whose procedural battle maps carry its rivers (lands=5, landmatch=1, mapgen=5 or later; round 644) 0 shows\nthose rivers." },
         { "Modern", "Relief light", "100", "With Layered war map 2: how strongly the hills are lit and shaded, in hundredths (100 as made; 0 flat,\n200 twice as strong) (round 526, V034-PLAN.md 3.3a). The side's colours come from its own map, or from\nMultiverse\\Colours\\Humans.txt / Martians.txt (land / sea indices, plains / hills / shallow / deep colours;\nwowdump --earth-picture with WOWENGINE_COLOURS_OUT writes the measured ones to start from)." },
         { "Modern", "Relief height colours", "100", "With Layered war map 2: how far the high ground moves from the plains' colour to the hills', in hundredths\n(100 as made; 0 the plains' colour everywhere, shaded only) (round 526)." },
         { "Modern", "Relief dither", "100", "With Layered war map 2: the fine pattern that blends one of the side's colours into the next, in hundredths\n(100 as made; 0 none, the colours in steps) (round 526)." },
@@ -242,6 +247,11 @@ namespace wow::settingstable
         { "Keys", "War map stop time", "Backspace", "" }, { "Keys", "War map message history", "M", "" },
         { "Keys", "War map panel", "Tab", "" },
         { "Keys", "War map holdings view", "F6", "" }, { "Keys", "War map tally", "F7", "" },     // (round 585)
+        { "Keys", "War map speed 1", "1", "" }, { "Keys", "War map speed 2", "2", "" }, { "Keys", "War map speed 3", "3", "" },   // (round 629)
+        { "Keys", "War map speed 4", "4", "" }, { "Keys", "War map speed 5", "5", "" }, { "Keys", "War map speed 6", "6", "" },
+        { "Keys", "War map speed 7", "7", "" }, { "Keys", "War map speed 8", "8", "" }, { "Keys", "War map speed 9", "9", "" },
+        { "Keys", "War map speed 10", "0", "" },
+        { "Keys", "War map zoom in", "=", "" }, { "Keys", "War map zoom out", "-", "" }, { "Keys", "War map zoom reset", "Z", "" },   // (round 631)
         { "Keys", "Battle scroll up", "Up", "" }, { "Keys", "Battle scroll down", "Down", "" },
         { "Keys", "Battle scroll left", "Left", "" }, { "Keys", "Battle scroll right", "Right", "" },
         { "Keys", "Battle top", "PageUp", "" }, { "Keys", "Battle bottom", "PageDown", "" },
@@ -271,6 +281,143 @@ namespace wow::settingstable
         { "Keys", "War map editor border roughness", "E", "" },
         { "Keys", "War map editor border fractal", "F", "" },
         { "Keys", "War map editor paint sea", "W", "" },
+        // (round 632) walk about, the battle map's F8/F9/X, the editor's Delete/Insert, the earth drawing
+        { "Keys", "Battle walk about", "F8", "" },
+        { "Keys", "Battle hide the HUD", "F9", "" },
+        { "Keys", "Battle station's other side", "X", "" },
+        { "Keys", "Battle editor take off", "Delete", "" },
+        { "Keys", "Battle editor move here", "Insert", "" },
+        { "Keys", "Walk forward", "W", "" },
+        { "Keys", "Walk back", "S", "" },
+        { "Keys", "Walk aside left", "A", "" },
+        { "Keys", "Walk aside right", "D", "" },
+        { "Keys", "Walk forward 2", "Up", "" },
+        { "Keys", "Walk back 2", "Down", "" },
+        { "Keys", "Walk turn left", "Left", "" },
+        { "Keys", "Walk turn right", "Right", "" },
+        { "Keys", "Walk round left", "Q", "" },
+        { "Keys", "Walk round right", "E", "" },
+        { "Keys", "Walk aside left 2", ",", "" },
+        { "Keys", "Walk aside right 2", ".", "" },
+        { "Keys", "Walk rise", "PageUp", "" },
+        { "Keys", "Walk sink", "PageDown", "" },
+        { "Keys", "Walk look up", "=", "" },
+        { "Keys", "Walk look down", "-", "" },
+        { "Keys", "Walk level", "Home", "" },
+        { "Keys", "Walk seat pitch down", "End", "" },
+        { "Keys", "Walk switch view", "V", "" },
+        { "Keys", "Walk run the battle", "P", "" },
+        { "Keys", "Walk follow the fighting", "C", "" },
+        { "Keys", "Walk show what's missing", "L", "" },
+        { "Keys", "Walk ride", "R", "" },
+        { "Keys", "Walk fly round", "O", "" },
+        { "Keys", "Walk fire", "Space", "" },
+        { "Keys", "Walk HUD layout", "H", "" },
+        { "Keys", "Walk HUD sight", "G", "" },
+        { "Keys", "Drawing brush", "B", "" },
+        { "Keys", "Drawing fill", "F", "" },
+        { "Keys", "Drawing brush smaller", "[", "" },
+        { "Keys", "Drawing brush larger", "]", "" },
+        { "Keys", "Drawing view", "V", "" },
+        { "Keys", "Drawing look", "T", "" },
+        { "Keys", "Drawing whole map", "Home", "" },
+        { "Keys", "Drawing whole map 2", "W", "" },
+        { "Keys", "Drawing new seed", "N", "" },
+        { "Keys", "Drawing zoom in", "=", "" },
+        { "Keys", "Drawing zoom out", "-", "" },
+        { "Keys", "Drawing pan left", "Left", "" },
+        { "Keys", "Drawing pan right", "Right", "" },
+        { "Keys", "Drawing pan up", "Up", "" },
+        { "Keys", "Drawing pan down", "Down", "" },
+        { "Keys", "Drawing make this earth", "Return", "" },
+        { "Keys", "Drawing more tools", "Tab", "" },
+        // (round 633) every key the game reads: empty, the key itself; set, another key, button or pad button acts as it
+        { "Keys", "Key Escape", "", "" },
+        { "Keys", "Key Return", "", "" },
+        { "Keys", "Key Space", "", "" },
+        { "Keys", "Key Tab", "", "" },
+        { "Keys", "Key Backspace", "", "" },
+        { "Keys", "Key Delete", "", "" },
+        { "Keys", "Key Insert", "", "" },
+        { "Keys", "Key Home", "", "" },
+        { "Keys", "Key End", "", "" },
+        { "Keys", "Key PageUp", "", "" },
+        { "Keys", "Key PageDown", "", "" },
+        { "Keys", "Key Up", "", "" },
+        { "Keys", "Key Down", "", "" },
+        { "Keys", "Key Left", "", "" },
+        { "Keys", "Key Right", "", "" },
+        { "Keys", "Key Left click", "", "" },
+        { "Keys", "Key Right click", "", "" },
+        { "Keys", "Key Left Ctrl", "", "" },
+        { "Keys", "Key Right Ctrl", "", "" },
+        { "Keys", "Key Left Shift", "", "" },
+        { "Keys", "Key Right Shift", "", "" },
+        { "Keys", "Key Left Alt", "", "" },
+        { "Keys", "Key Right Alt", "", "" },
+        { "Keys", "Key Pause", "", "" },
+        { "Keys", "Key F1", "", "" },
+        { "Keys", "Key F2", "", "" },
+        { "Keys", "Key F3", "", "" },
+        { "Keys", "Key F4", "", "" },
+        { "Keys", "Key F5", "", "" },
+        { "Keys", "Key F6", "", "" },
+        { "Keys", "Key F7", "", "" },
+        { "Keys", "Key F8", "", "" },
+        { "Keys", "Key F9", "", "" },
+        { "Keys", "Key F10", "", "" },
+        { "Keys", "Key F11", "", "" },
+        { "Keys", "Key F12", "", "" },
+        { "Keys", "Key 1", "", "" },
+        { "Keys", "Key 2", "", "" },
+        { "Keys", "Key 3", "", "" },
+        { "Keys", "Key 4", "", "" },
+        { "Keys", "Key 5", "", "" },
+        { "Keys", "Key 6", "", "" },
+        { "Keys", "Key 7", "", "" },
+        { "Keys", "Key 8", "", "" },
+        { "Keys", "Key 9", "", "" },
+        { "Keys", "Key 0", "", "" },
+        { "Keys", "Key A", "", "" },
+        { "Keys", "Key B", "", "" },
+        { "Keys", "Key C", "", "" },
+        { "Keys", "Key D", "", "" },
+        { "Keys", "Key E", "", "" },
+        { "Keys", "Key F", "", "" },
+        { "Keys", "Key G", "", "" },
+        { "Keys", "Key H", "", "" },
+        { "Keys", "Key I", "", "" },
+        { "Keys", "Key J", "", "" },
+        { "Keys", "Key K", "", "" },
+        { "Keys", "Key L", "", "" },
+        { "Keys", "Key M", "", "" },
+        { "Keys", "Key N", "", "" },
+        { "Keys", "Key O", "", "" },
+        { "Keys", "Key P", "", "" },
+        { "Keys", "Key Q", "", "" },
+        { "Keys", "Key R", "", "" },
+        { "Keys", "Key S", "", "" },
+        { "Keys", "Key T", "", "" },
+        { "Keys", "Key U", "", "" },
+        { "Keys", "Key V", "", "" },
+        { "Keys", "Key W", "", "" },
+        { "Keys", "Key X", "", "" },
+        { "Keys", "Key Y", "", "" },
+        { "Keys", "Key Z", "", "" },
+        { "Keys", "Key Equals", "", "" },
+        { "Keys", "Key Minus", "", "" },
+        { "Keys", "Key Left Bracket", "", "" },
+        { "Keys", "Key Right Bracket", "", "" },
+        { "Keys", "Key Comma", "", "" },
+        { "Keys", "Key Full Stop", "", "" },
+        { "Keys", "Key Slash", "", "" },
+        { "Keys", "Key Semicolon", "", "" },
+        { "Keys", "Key Apostrophe", "", "" },
+        { "Keys", "Key Grave", "", "" },
+        { "Keys", "Key Backslash", "", "" },
+        { "Keys", "Key Keypad Plus", "", "" },
+        { "Keys", "Key Keypad Minus", "", "" },
+        { "Keys", "Key Keypad Enter", "", "" },
         // [Main]
         { "Main", "Game Frequency", "30", "Updates a second. The game is made for 30." },
         { "Main", "Enable Network Version", "0", "The network version's menus (network play isn't in the engine yet)." },
@@ -474,9 +621,29 @@ namespace wow::settingstable
         return true;
     }
 
+    // (round 627) settings taken out of the game: Document takes their lines out of an ini that still has them (each
+    // start, an install or reinstall, Reset settings), so nothing is left that no longer does anything
+    struct RetiredSetting { const char* section; const char* name; };
+    inline constexpr RetiredSetting Retired[] = {
+        // (round 627, the owner: "just strip that ini option altogether, heck its one day a year, it doesnt need to be an
+        // ini option") the seasonal touches are always on (frontend/FrontEnd.cpp SeasonToday)
+        { "Modern", "Seasonal touches" },
+    };
+    inline bool IsRetired(const std::string& section, const std::string& name)
+    {
+        auto same = [](const std::string& a, const char* b) {
+            if (a.size() != std::strlen(b)) return false;
+            for (size_t i = 0; i < a.size(); i++) if (std::tolower((unsigned char)a[i]) != std::tolower((unsigned char)b[i])) return false;
+            return true;
+        };
+        for (const RetiredSetting& r : Retired) if (same(section, r.section) && same(name, r.name)) return true;
+        return false;
+    }
+
     template <class Ini> bool Document(Ini& ini)
     {
         bool changed = false;
+        for (const RetiredSetting& r : Retired) changed |= ini.Retire(r.section, r.name);
         for (const Setting& s : Settings)
         {
             std::vector<std::string> sectionComment;

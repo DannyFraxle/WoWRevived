@@ -324,6 +324,19 @@ namespace wow::railways
         return e;
     }
 
+    std::vector<Line> PlanFromPlaces(uint64_t seed, const std::vector<std::array<int, 2>>& places, double w, double h)
+    {
+        std::vector<Exit> exits;
+        for (const auto& e : places)
+        {
+            const Exit x = EdgeExit(e[0], e[1], w, h);
+            bool same = false;
+            for (const auto& o : exits) if (o.edge == x.edge && std::abs(o.at - x.at) < 0.08) same = true;
+            if (!same) exits.push_back(x);
+        }
+        return Plan(seed, exits, w, h);
+    }
+
     std::vector<Line> Plan(uint64_t seed, const std::vector<Exit>& exits, double w, double h, double inset)
     {
         std::vector<Line> out;
@@ -426,5 +439,18 @@ namespace wow::railways
             }
         }
         return bestScore >= 0;
+    }
+
+    size_t ClearOfLines(std::vector<SceneryObject>& list, const std::vector<Line>& lines, double bed, double cell)
+    {
+        if (lines.empty()) return 0;
+        const size_t before = list.size();
+        std::erase_if(list, [&](const SceneryObject& o) {
+            const bool building = o.type >= 230 && o.type <= 279, circle = o.type >= 0xCF && o.type <= 0xD4;
+            if (!building && !circle) return false;
+            const Near n = Nearest(lines, o.x, o.y);
+            return n.found && n.distance < bed + (building ? 3.0 : 1.5) * cell;
+        });
+        return before - list.size();
     }
 }

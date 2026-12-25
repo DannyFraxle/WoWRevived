@@ -15,6 +15,7 @@
 #include "core/SaveGame.h"
 #include "core/CivilWar.h"
 #include "frontend/ResearchScreen.h"
+#include "warmap/EarthPaint.h"
 #include "warmap/WarMap.h"
 #include "battlemap/BattleMap.h"
 #include "core/ObjOjd.h"
@@ -22,12 +23,14 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 #include <SDL3/SDL.h>
 
 #include "warmap/Generate.h"
 #include "core/LandMaker.h"
 #include "core/Package.h"
+#include "core/ProcMap.h"
 #include "core/Railways.h"
 #include "core/Fractal.h"
 #include "core/SettingsTable.h"
@@ -75,7 +78,7 @@ namespace wow
         constexpr int CmdWarMapMenu = 0x80B5;     // the war map's Escape menu
         constexpr int CmdSoundControl = 0x3ED;
         constexpr int CmdDisplaySettings = 0x3EF;
-        constexpr int CmdView3D = 0x90C9;                                // Display Settings' 3D view menu
+        constexpr int CmdView3D = 0x90E0;                                // Display Settings' 3D view menu
         constexpr int CmdCriticalEvents = 0x8117;
         constexpr int CmdModernOptions = 0x9001;  // the engine's own menu (no such command in the game)
         constexpr int CmdModernGameplay = 0x9004; // the engine's own: Modern Options' rules of play (update 246)
@@ -88,6 +91,7 @@ namespace wow
         constexpr int CmdBuildableScenery = 0x90C6;                    // (round 583) its Buildable scenery pages (param: the page)
         constexpr int CmdCarrying = 0x90BD;                            // (round 564, V034-PLAN.md 5.10) the Carrying menu
         constexpr int CmdPodsMenu = 0x90C1, CmdPodResearchHours = 0x90C2, CmdCarryResearchHours = 0x90C3; // (round 577)
+        constexpr int CmdOriginalOptions = 0x90C9, CmdOriginalReset = 0x90CA;   // (round 629) Original Options and its reset
         constexpr int CmdPodRequests = 0x9083;                         // (round 476) a pod asked for in play
         constexpr int CmdCustomCampaigns = 0x9005;  // the engine's own (update 246): the Custom Campaigns menu
         constexpr int CmdCustomStart = 0x9006;      // the same: start the custom campaign param (its place in the list)
@@ -982,6 +986,25 @@ namespace wow
         // (the owner: the 3D options "in their own menu as its getting too cluttered") View3DMenu's button
         m->AddButtonText(CmdView3D, res.String(enginetext::V3Menu));
         m->SetLastPlate(0x38, 0x39);
+        // (round 629, a player's notes; the owner: "3 are worthwhile additional options") [Modern] "Lock mouse" and
+        // "Smooth key scrolling", beside the scrolling they help
+        {
+            const std::string lock = res.String(enginetext::LmRow);
+            const std::string locks[3] = { res.String(enginetext::DsOff), res.String(enginetext::LmMaps), res.String(enginetext::LmAlways) };
+            m->AddSlider(std::clamp(ini.GetInt("Modern", "Lock mouse", 0), 0, 2), 2,
+                [lock, locks](int v) { return enginetext::FillText(lock, locks[std::clamp(v, 0, 2)]); },
+                [this](Button& b) { ini.SetInt("Modern", "Lock mouse", b.value); });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::LmTip));
+            const std::string smooth = res.String(enginetext::SkRow);
+            m->AddSlider(ini.GetBool("Modern", "Smooth key scrolling", false) ? 1 : 0, 1,
+                [this, smooth](int v) { return enginetext::FillText(smooth, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
+                [this](Button& b) { ini.SetBool("Modern", "Smooth key scrolling", b.value != 0); });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::SkTip));
+        }
+        // (round 555, the owner: every option "easily accessible and customisable through the menus") round 551's
+        // three for watching battles: [Modern] "Watch in 3D", "Replay clock" and "Hide the HUD"
         // [Modern] "ScaleFX": what the game draws bigger than standard upscaled by ScaleFX (frontend/PanelLayer.h), at once
         {
             const std::string scalefx = res.String(enginetext::SfRow);
@@ -1326,7 +1349,7 @@ namespace wow
     // Display Settings' boxes are. "Upgraded buildings in battle" is in Modern Options too.
     namespace
     {
-        struct ModernOption { const char* name; bool on; int text; int tip = 0; };   // tip 0: text + TipOffset
+        struct ModernOption { const char* name; bool on; int text; int tip = 0; };    // (tip 0: text + TipOffset)
         const ModernOption GameplayRows[] = {
             { "Upgraded buildings in battle", true, enginetext::UpgradedBuildings },
             { "Unlimited building", false, enginetext::UnlimitedBuilding },
@@ -1334,6 +1357,7 @@ namespace wow
             { "More computer turrets", false, enginetext::CtRow, enginetext::CtTip },
             { "Enemy bases outlast their HQ", false, enginetext::KeepBuildings }, // (update 266)
             { "Skip briefings", false, enginetext::SkipBriefings },              // (update 266)
+            { "Losing the capital ends the game", true, enginetext::HomeEnds, enginetext::HomeEndsTip },   // (round 654)
         };
     }
 
@@ -1379,6 +1403,11 @@ namespace wow
         m->SetLastTip(res.String(enginetext::PqTip));
         // (update 342, the owner: "a reset to default settings button") every row here and the computer player
         // back to their defaults (the settings table's); the first of a series of presets (PLAN I51)
+        // (round 629, the owner: "perhaps we add and expose an Original Options under Modern Gameplay that reveals some
+        // of the useful original registry settings that are now .ini settings")
+        m->AddButtonText(CmdOriginalOptions, res.String(enginetext::OoMenu));
+        m->SetLastPlate(0x38, 0x39);
+        m->SetLastTip(res.String(enginetext::OoTip));
         m->AddButtonText(CmdModernDefaults, res.String(enginetext::DefaultSettings));
         m->SetLastPlate(0x38, 0x39);
         m->AddBottomButton(previous, previous == CmdMainMenu ? 0x530 : 0x40F);
@@ -1442,6 +1471,74 @@ namespace wow
             [this](Button& b) { ini.SetBool("Modern", "Research done lines", b.value != 0); });
         m->WidenLast();
         m->SetLastTip(res.String(enginetext::RdTip));
+        m->AddBottomButton(previous, 0x40F);
+        m->FocusLast();
+        return m;
+    }
+
+    // (round 629, the owner: "perhaps we add and expose an Original Options under Modern Gameplay that reveals some of
+    // the useful original registry settings that are now .ini settings", after a player's note on building nearer the
+    // edges) Original Options: some of the original's registry values, kept in [Tweak] and [Screen], each a slider
+    // over a range round its value; the [Tweak] ones are the game's rules, so not in a network game (the host's
+    // rules carry them). The original's values are the defaults (core/SettingsTable.h).
+    namespace
+    {
+        struct OriginalRow { const char* section; const char* name; double from, step; int steps; double fallback; int text, tip; bool rules; };
+        const OriginalRow OriginalRows[] = {
+            { "Tweak", "No-build border width (vertices)", 0, 1, 32, 16, enginetext::OoBorder, enginetext::OoBorderTip, true },
+            { "Tweak", "Max Slope For Building On", 1, 1, 15, 6, enginetext::OoSlope, enginetext::OoSlopeTip, true },
+            { "Tweak", "Max units in sector", 5, 1, 45, 15, enginetext::OoUnits, enginetext::OoUnitsTip, true },
+            { "Tweak", "Max boats in sector", 1, 1, 19, 5, enginetext::OoBoats, enginetext::OoBoatsTip, true },
+            { "Tweak", "VisRadMul", 0.5, 0.25, 10, 1.5, enginetext::OoVision, enginetext::OoVisionTip, true },
+            { "Tweak", "Quick Cancel Timeout", 1, 1, 29, 5, enginetext::OoQuick, enginetext::OoQuickTip, false },
+            { "Screen", "Scroll Border", 0, 2, 32, 4, enginetext::OoEdge, enginetext::OoEdgeTip, false },
+        };
+        bool Whole(const OriginalRow& r) { return r.step == std::floor(r.step) && r.from == std::floor(r.from); }
+        std::string OriginalValue(const OriginalRow& r, double v)
+        {
+            if (Whole(r)) return std::to_string(int(std::lround(v)));
+            char text[16];
+            std::snprintf(text, sizeof text, "%g", v);
+            return text;
+        }
+    }
+
+    // the settings taken by a war map already up as they change (the battle's are taken as each battle starts)
+    void FrontEnd::ApplyOriginalOptions()
+    {
+        Screen::scrollBorder = std::max(0, ini.GetInt("Screen", "Scroll Border", 4));
+        if (WarMap* map = ActiveWarMap())
+        {
+            map->SetSectorLimits(ini.GetInt("Tweak", "Max units in sector", 15), ini.GetInt("Tweak", "Max boats in sector", 5));
+            map->SetQuickCancelTimeout(ini.GetInt("Tweak", "Quick Cancel Timeout", 5));
+        }
+    }
+
+    std::unique_ptr<Screen> FrontEnd::OriginalOptionsMenu(int previous)
+    {
+        auto m = MenuOver(CmdOriginalOptions, previous, 1);
+        m->AddHeadingText(res.String(enginetext::OoMenu));
+        const bool network = networkGame || netMatch;
+        for (const OriginalRow& r : OriginalRows)
+        {
+            if (r.rules && network) continue;
+            const double now = Whole(r) ? double(ini.GetInt(r.section, r.name, int(r.fallback))) : double(ini.GetFloat(r.section, r.name, float(r.fallback)));
+            const int at = std::clamp(int(std::lround((now - r.from) / r.step)), 0, r.steps);
+            const std::string text = res.String(r.text);
+            m->AddSlider(at, r.steps,
+                [r, text](int v) { return enginetext::FillText(text, OriginalValue(r, r.from + r.step * v)); },
+                [this, r](Button& b) {
+                    const double v = r.from + r.step * b.value;
+                    if (Whole(r)) ini.SetInt(r.section, r.name, int(std::lround(v)));
+                    else ini.SetFloat(r.section, r.name, float(v));
+                    ApplyOriginalOptions();
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(r.tip));
+        }
+        m->AddButtonText(CmdOriginalReset, res.String(enginetext::OoReset));
+        m->SetLastPlate(0x38, 0x39);
+        m->SetLastTip(res.String(enginetext::OoResetTip));
         m->AddBottomButton(previous, 0x40F);
         m->FocusLast();
         return m;
@@ -1626,6 +1723,7 @@ namespace wow
             map->SetUpgradedInBattle(ini.GetBool("Modern", "Upgraded buildings in battle", true));
             map->SetStatusStrip(ini.GetBool("Modern", "War map status strip", false));
             map->SetUnlimitedBuilding(ini.GetBool("Modern", "Unlimited building", false));
+            map->SetHomeEndsGame(ini.GetBool("Modern", "Losing the capital ends the game", true));     // (round 654)
             map->SetBuiltGroup(networkGame ? 0 : ini.GetInt("Modern", "Units to a built group", 0));   // (round 406)
             map->SetCarrying(Carriers());     // (round 564)
             map->SetBridgesStayBroken(ini.GetBool("Modern", "Bridges stay broken", false));
@@ -1914,6 +2012,19 @@ namespace wow
         else WriteSaveFile(file, std::vector<uint8_t>(text.begin(), text.end()));
     }
 
+    // (round 637, a player's report of a campaign lost: "come back to it and it's not in my saves folder") the window
+    // closed (its close button, Alt+F4, the system shutting down) saves the campaign as Quit does (0x70 -> 0x80B4);
+    // it had gone without a save, losing everything since the last battle. Not during a battle: the war map waits
+    // for the battle's result there, and the last save (the way into the battle) stands.
+    void FrontEnd::SaveOnClose()
+    {
+        if (inBattle || ReplayPlaying()) return;
+        if (!ActiveWarMap()) return;
+        SDL_Log("The window closed: the campaign saved as Quit does");
+        if (netMatch) EndMatch({}, true);
+        SaveCampaign();
+    }
+
     void FrontEnd::SaveCampaign()
     {
         Crumb("saving the campaign");
@@ -1926,6 +2037,10 @@ namespace wow
         if (!data) { SDL_Log("The war map didn't come from a save it can write, so it isn't saved"); return; }
         bool ok = WriteSaveFile(SlotFile(playingSlot), *data);
         SDL_Log(ok ? "Saving game to slot %d" : "Saving game to slot %d failed", playingSlot);
+        // (round 637, a player's report: "My games don't appear to be saving, just put an hour into my first "proper"
+        // playthrough and come back to it and it's not in my saves folder") a save that can't be written was only in
+        // the log: the war map now says so, with the folder, as it happens
+        if (!ok) map->Message(enginetext::FillText(res.String(enginetext::SaveFailed), SlotFile(playingSlot).parent_path().string()));
         // (update 310, docs/SKIRMISH.md "The rules fingerprint") the rules it was played with, beside it: the code, then
         // the settings themselves (the save itself stays the original's)
         if (ok)
@@ -2000,9 +2115,10 @@ namespace wow
     // original sector it borrows (warmap::LandOf), so it takes that sector's plans, not those of the original sector
     // that happens to share its number (sector 12 of a made earth borrowing London's map had sector 12's plan put into
     // the Thames). Nothing changes on the original earth.
-    static void ByLand(std::map<int, std::vector<WarMap::AiSite>>& sites, std::map<int, std::vector<WarMap::AiSite>> (&factionSites)[2])
+    static void ByLand(std::map<int, std::vector<WarMap::AiSite>>& sites, std::map<int, std::vector<WarMap::AiSite>> (&factionSites)[2], int computerFaction)
     {
         if (!warmap::Geo().generated) return;
+        const std::map<int, std::vector<WarMap::AiSite>> original[2] = { factionSites[0], factionSites[1] };
         auto byLand = [](const std::map<int, std::vector<WarMap::AiSite>>& original) {
             std::map<int, std::vector<WarMap::AiSite>> out;
             for (int s = 1; s <= warmap::Count(); s++)
@@ -2012,6 +2128,54 @@ namespace wow
         sites = byLand(sites);
         factionSites[0] = byLand(factionSites[0]);
         factionSites[1] = byLand(factionSites[1]);
+        // (round 654, the owner: "making sure the HQs for each faction in the multiverses are rendered uniquely and such
+        // that they properly depict both the main bases of London and the Martians ... As they have different setups and
+        // pieces that need properly copying and using") a made earth's home takes its capital's own base: London's plan
+        // (sector 30's, Parliament first) in the Humans' home, the Grampians' (sector 3's, the Martian Base first) in the
+        // Martians', moved so its HQ stands where the borrowed map's own command building stood, each piece kept within
+        // the borrowed map's sites spread a quarter wider (the battle's set-up fits each to its ground, WarMap::FitSite;
+        // a procedural map is made round them). A home that borrows its capital's own map keeps it as it is.
+        for (int f = 0; f < 2; f++)
+        {
+            const int home = f == 0 ? warmap::Geo().humanHome : warmap::Geo().martianHome, capLand = f == 0 ? 30 : 3;
+            if (home < 1 || home > warmap::Count() || warmap::LandOf(home) == capLand) continue;
+            auto cap = original[f].find(capLand);
+            if (cap == original[f].end() || cap->second.empty()) continue;
+            const int land = warmap::LandOf(home);
+            int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
+            for (int g = 0; g < 2; g++)
+                if (auto it = original[g].find(land); it != original[g].end())
+                    for (const WarMap::AiSite& a : it->second)
+                        if (a.x && a.y) { x0 = std::min<int>(x0, a.x); y0 = std::min<int>(y0, a.y); x1 = std::max<int>(x1, a.x); y1 = std::max<int>(y1, a.y); }
+            if (x1 < x0) continue;      // (no sites at all on the borrowed map: nowhere known to be dry)
+            const int padX = (x1 - x0) / 8 + 64, padY = (y1 - y0) / 8 + 64;
+            x0 = std::max(32, x0 - padX); y0 = std::max(32, y0 - padY); x1 += padX; y1 += padY;
+            // where the HQ goes: the borrowed plan's command building, else its first site, else the sites' middle
+            const int post = f == 0 ? deploy::HumanHq(land) : deploy::MartianHq(land);
+            int ax = (x0 + x1) / 2, ay = (y0 + y1) / 2;
+            if (auto it = original[f].find(land); it != original[f].end() && !it->second.empty())
+            {
+                const WarMap::AiSite* at = &it->second.front();
+                for (const WarMap::AiSite& a : it->second) if (a.type == post && a.x && a.y) { at = &a; break; }
+                if (at->x && at->y) { ax = at->x; ay = at->y; }
+            }
+            const int capital = f == 0 ? 278 : 830;
+            const WarMap::AiSite* hq = &cap->second.front();
+            for (const WarMap::AiSite& a : cap->second) if (a.type == capital) { hq = &a; break; }
+            const int dx = ax - hq->x, dy = ay - hq->y;
+            std::vector<WarMap::AiSite> plan;
+            for (WarMap::AiSite a : cap->second)
+            {
+                if (!a.x || !a.y) continue;
+                a.x = int16_t(std::clamp(a.x + dx, x0, x1)); a.y = int16_t(std::clamp(a.y + dy, y0, y1));
+                if (a.type >= 451 && a.type <= 456) { a.x2 = int16_t(std::clamp(a.x2 + dx, x0, x1)); a.y2 = int16_t(std::clamp(a.y2 + dy, y0, y1)); }
+                plan.push_back(a);
+            }
+            SDL_Log("Multiverse: sector %d, the %s' home, takes %s base (%d pieces) round %d,%d on sector %d's map", home,
+                    f == 0 ? "Humans" : "Martians", f == 0 ? "London's" : "the Grampians'", int(plan.size()), ax, ay, land);
+            factionSites[f][home] = plan;
+            if (f == computerFaction) sites[home] = std::move(plan);
+        }
     }
 
     // (round 490, docs/MODERN.md "AI editor") the AI editor's AI.ojd used in the game being edited, as StartWarMap reads
@@ -2025,7 +2189,7 @@ namespace wow
         AiRead read;
         try { read = ReadAi(aiData, AiMultiplier(simHuman), OtherHuman(map->CampaignKind(), simHuman) ? 0 : 1); }
         catch (const std::exception& e) { SDL_Log("AI editor: %s", e.what()); return false; }
-        ByLand(read.sites, read.factionSites);
+        ByLand(read.sites, read.factionSites, OtherHuman(map->CampaignKind(), simHuman) ? 0 : 1);
         AiEdits values;
         for (const auto& [name, field] : WarMap::AiTweakFields()) values.tweaks[name] = map->Tweaks().*field;
         values.weights = read.weights;
@@ -2201,7 +2365,7 @@ namespace wow
             }
             catch (const std::exception& e) { SDL_Log("AI.ojd: %s", e.what()); }
         }
-        ByLand(sites, factionSites);
+        ByLand(sites, factionSites, OtherHuman(campaign, netMatch ? netMatch->setup.hostHuman != 0 : res.Human()) ? 0 : 1);
         // the save read exactly, so it can be written again; failing that, read as before (and not saved)
         std::optional<SaveFile> exact;
         try { exact = SaveFile::Parse(data); }
@@ -2233,6 +2397,7 @@ namespace wow
         }
         map->SetStatusStrip(ini.GetBool("Modern", "War map status strip", false)); // the same
         map->SetUnlimitedBuilding(ini.GetBool("Modern", "Unlimited building", false)); // the same (update 246)
+        map->SetHomeEndsGame(ini.GetBool("Modern", "Losing the capital ends the game", true));     // (round 654)
         map->SetBuiltGroup(networkGame ? 0 : ini.GetInt("Modern", "Units to a built group", 0));   // (round 406)
         map->SetBridgesStayBroken(ini.GetBool("Modern", "Bridges stay broken", false)); // the same (update 249)
         // (round 581, V034-PLAN.md 5.13) the map's own scenery kept fallen, and rebuilt; not in a network match (the
@@ -2268,6 +2433,7 @@ namespace wow
         map->SetEconomy(ini.GetFloat("Tweak", "Distance Crippler VX", 0.5f), ini.GetFloat("Tweak", "Distance Crippler VY", 0.5f),
                         ini.GetFloat("Tweak", "Resource Buffer", 30.0f));
         map->SetQuickCancelTimeout(ini.GetInt("Tweak", "Quick Cancel Timeout", 5));
+        map->SetGameFrequency(ini.GetInt("Main", "Game Frequency", 30));    // (round 631: the clock, 0x41F640)
         // (round 533, 3.2c) the Martians' map of a made earth painted in relief with weather: the cloud drifts if asked
         if (!res.Human() && !activeEarthLine.empty() && LayeredLook() == 2 && ini.GetBool("Modern", "Martian map weather moving", false))
         {
@@ -2668,6 +2834,21 @@ namespace wow
         }
         break;
         case CmdPodsMenu: { const int back = CmdModernGameplay; ShowMenu(PodsMenu(back), back); } break;
+        case CmdOriginalOptions: { const int back = CmdModernGameplay; ShowMenu(OriginalOptionsMenu(back), back); } break;
+        case CmdOriginalReset:
+        {
+            const bool network = networkGame || netMatch;
+            for (const OriginalRow& r : OriginalRows)
+            {
+                if (r.rules && network) continue;
+                if (Whole(r)) ini.SetInt(r.section, r.name, int(r.fallback));
+                else ini.SetFloat(r.section, r.name, float(r.fallback));
+            }
+            ApplyOriginalOptions();
+            const int back = CmdModernGameplay;
+            ShowMenu(OriginalOptionsMenu(back), back);
+        }
+        break;
         case CmdModernDefaults:
         {
             for (const ModernOption& o : GameplayRows) ini.SetBool("Modern", o.name, o.on);
@@ -3166,6 +3347,7 @@ namespace wow
                         {
                             map->SetUnitHealth(h.ref, h.slot, h.health);
                             if (h.vehicle) map->SetUnitPlace(h.ref, h.slot, h.x, h.y);   // (update 302)
+                            if (h.vehicle && h.goal) map->SetUnitGoal(h.ref, h.slot, h.gx, h.gy);   // (round 628)
                         }
                         // then the vehicles destroyed go from their objects (after the healths: the slots are the
                         // objects' as the battle found them)
@@ -3557,6 +3739,7 @@ namespace wow
                 if (screen) screen->OnMouseMove(x, y);
             }
         }
+        GlideUpdate();      // (round 629: smooth key scrolling)
         if (!macroSteps.empty()) RunMacro();    // (round 585: a macro's keys after its waits)
         if (reskinStep >= 0 && ++reskinWait >= 2) { reskinWait = 0; ReskinStepUpdate(); }   // (round 600: a step once its page is up)
         Menu::layout = DrawSettings().menuLayout;      // (round 504, [Modern] "Menu layout": taken as each menu opens)
@@ -3649,6 +3832,7 @@ namespace wow
             if (auto comma = size.find(','); comma != std::string::npos) h = std::atoi(size.c_str() + comma + 1);
             if (w != sizedW || h != sizedH) { sizedW = w; sizedH = h; res.SetViewSize(w, h); ApplyVolumes(); }
             Screen::scrollBorder = std::max(0, ini.GetInt("Screen", "Scroll Border", 4));    // (update 304)
+            Screen::scrollSpeed = std::max(1, ini.GetInt("Screen", "Scroll Speed", 40));     // (round 628: the battle map's too)
         }
         // the battle map's view is the view size too
         if (replayProgress.started && !replayProgress.over)
@@ -3897,6 +4081,26 @@ namespace wow
         // (round 438, the owner: "the enemy ai definitely works in the new maps ... they can traverse the new terrain")
         // a battle skirmish's too, with lands=1 (off by default): its land made from its seed on its sector, made
         // afresh each battle ("sk" files), so the arena can play the AI against itself on made land
+        // (round 611) a made earth's railways leave this sector's map at the places its neighbours' units come in by
+        // (round 642: here, so a procedural map is made knowing them as well as the battle map laying them)
+        auto railPlaces = [&]() {
+            std::vector<std::array<int, 2>> out;
+            if (!playingEarth || playingEarth->rails <= 0 || !warmap::Geo().generated) return out;
+            for (const int* nb = warmap::Neighbours(b.sector); *nb >= 0; nb++)
+            {
+                const int n = *nb;
+                if (!(warmap::RouteLinkKind(b.sector, n) & 1) || !railways::Linked(playingEarth->seed, b.sector, n, playingEarth->rails)) continue;
+                int x = 0, y = 0;
+                if (!s.entryPoint || !s.entryPoint(warmap::EntrySector(b.sector, n), 0, x, y))     // (round 640: a procedural map's own)
+                    deploy::EntryPoint(warmap::EntrySector(b.sector, n), s.sector, 0, x, y);
+                if (x || y) out.push_back({ x, y });
+            }
+            return out;
+        };
+        // (round 647, mapgen=8, docs/PROCEDURAL-MAPS.md phase 2) a procedural map matching its war map lays the earth's
+        // own railways (warmap::EarthRailways) where its frame has them, in place of the exits' plan
+        bool earthRailMode = false;
+        std::vector<railways::Line> earthRailLines;
         std::string madeLand;
         const std::optional<skirmish::Settings>& landSk = BattleSkirmish();     // (round 555: a network skirmish's too)
         const bool skirmishLand = !playingEarth && landSk && landSk->kind == skirmish::Kind::Battle && landSk->lands;
@@ -3943,46 +4147,256 @@ namespace wow
             char file[32];
             std::snprintf(file, sizeof file, skirmishLand ? "sk%02d" : "mv%02d", b.sector);
             const std::string base = std::string("maps\\") + file;
-            if (skirmishLand || !res.LoadFile(base + ".cls"))
+            // (round 640, docs/PROCEDURAL-MAPS.md phase 3) a procedural map matching its war map (landmatch=1): the
+            // earth under it, and its ways in on the edges facing each neighbour (every battle, made or not yet)
+            procmap::Frame frame;
+            std::vector<procmap::Way> ways;
+            const warmap::Geography& geo = warmap::Geo();
+            if (landsKind == skirmish::ProceduralLands && !skirmishLand && playingEarth->landMatch && geo.generated && !geo.labels.empty())
             {
                 const std::string borrowed = name->second.substr(0, name->second.rfind('.'));
-                auto cls = res.LoadFile("maps\\" + borrowed + ".cls");
-                auto atm = res.LoadFile("maps\\" + borrowed + ".atm");
-                if (cls && atm)
+                if (auto bc = res.LoadFile("maps\\" + borrowed + ".cls"); bc && bc->size() >= 68)
                 {
+                    auto s32 = [&](size_t at) { return int32_t(uint32_t((*bc)[at]) | uint32_t((*bc)[at + 1]) << 8 | uint32_t((*bc)[at + 2]) << 16 | uint32_t((*bc)[at + 3]) << 24); };
+                    const int bw = s32(0), bh = s32(4);
+                    if (bw > 16 && bh > 16)
+                    {
+                        frame = procmap::FrameOf(geo.labels, geo.relief, geo.width, geo.height, b.sector, double(bw - 1) / double(bh - 1));
+                        // (round 644, mapgen=5, phase 2) the earth's rivers under it, worked out once for the earth
+                        if ((playingEarth->mapGen ? playingEarth->mapGen : procmap::Version) >= 5)
+                        {
+                            static std::string riversOf;
+                            static warmap::RiverLayer rivers;
+                            // (round 656, mapgen=12) with the capital's river through the Humans' home
+                            const int capital = (playingEarth->mapGen ? playingEarth->mapGen : procmap::Version) >= 12 ? geo.humanHome : 0;
+                            const std::string key = geo.line + "/" + std::to_string(geo.width) + "x" + std::to_string(geo.height) + "/" + std::to_string(capital);
+                            if (riversOf != key) { rivers = warmap::RiverFlow(geo, warmap::BattleRiverArea(geo), nullptr, capital); riversOf = key; }
+                            procmap::AddRivers(frame, rivers.flow, rivers.down, geo.width, geo.height);
+                        }
+                        // (round 645, mapgen=6) and its towns and roads
+                        if ((playingEarth->mapGen ? playingEarth->mapGen : procmap::Version) >= 6)
+                        {
+                            const warmap::EarthTowns towns = warmap::TownsOf(geo);
+                            std::vector<std::array<int, 3>> places;
+                            for (const warmap::EarthPlace& p : towns.places) places.push_back({ p.x, p.y, p.kind });
+                            procmap::AddTowns(frame, places, towns.roads, geo.width, geo.height);
+                        }
+                        // (round 646, mapgen=7) and its land cover
+                        if ((playingEarth->mapGen ? playingEarth->mapGen : procmap::Version) >= 7)
+                            procmap::AddCover(frame, warmap::CoverOf(geo), geo.width, geo.height);
+                        // (round 647, mapgen=8) and its railways, in this map's world units
+                        if ((playingEarth->mapGen ? playingEarth->mapGen : procmap::Version) >= 8)
+                        {
+                            earthRailMode = true;
+                            std::vector<std::vector<std::array<double, 2>>> lines;
+                            for (const warmap::EarthRailway& r : warmap::RailwaysOf(geo, playingEarth->seed, playingEarth->rails)) lines.push_back(r.points);
+                            procmap::AddRails(frame, lines);
+                            for (const auto& run : procmap::FrameRailsWorld(frame, bw, bh, s32(36)))
+                            {
+                                railways::Line l;
+                                for (const auto& [x, y] : run) l.points.push_back({ x, y });
+                                earthRailLines.push_back(std::move(l));
+                            }
+                        }
+                        std::vector<int> around;
+                        for (const int* nb = warmap::Neighbours(b.sector); *nb >= 0; nb++) around.push_back(*nb);
+                        ways = procmap::WaysIn(geo.labels, geo.width, geo.height, frame, b.sector, around, bw, bh, s32(36));
+                    }
+                }
+                if (!ways.empty())
+                {
+                    // by the original neighbour the battle map is given (EntrySector), the first way for it
+                    std::map<int, procmap::Way> byPrevious;
+                    for (const procmap::Way& w : ways) byPrevious.emplace(warmap::EntrySector(b.sector, w.neighbour), w);
+                    s.entryPoint = [byPrevious](int previous, int moveClass, int& x, int& y) {
+                        auto it = byPrevious.find(previous);
+                        if (it == byPrevious.end()) return false;
+                        const bool boat = moveClass == 5 || moveClass == 6;
+                        x = boat ? it->second.boatX : it->second.landX;
+                        y = boat ? it->second.boatY : it->second.landY;
+                        return true;
+                    };
+                    SDL_Log("Multiverse: sector %d's ways in from the war map: %zu", b.sector, ways.size());
+                }
+            }
+            if (skirmishLand || !res.LoadFile(base + ".cls"))
+            {
+                // (round 640, docs/PROCEDURAL-MAPS.md, lands=5) the land made wholly from the seed: the borrowed map's
+                // size and scale (its entry points and the bases' sites keep their places, kept dry and joined by
+                // roads), with landmatch=1 its hills, coast and sea from the war map's own earth under the sector
+                if (landsKind == skirmish::ProceduralLands)
+                {
+                    const std::string borrowed = name->second.substr(0, name->second.rfind('.'));
+                    auto cls = res.LoadFile("maps\\" + borrowed + ".cls");
+                    auto atm = res.LoadFile("maps\\" + borrowed + ".atm");
                     try
                     {
+                        if (!cls || !atm) throw std::runtime_error(borrowed + "'s files not read");
                         const Terrain src = Terrain::Load(*cls, *atm);
-                        // (round 376: core/Package's, which the pack for the original game makes them with too)
-                        // (round 536) with lands=2, the original's ground kept round its built places (its scenery)
-                        std::vector<SceneryObject> built;
-                        const bool withScenery = landsKind >= 2;
-                        if (withScenery)
-                            if (auto nsb = res.LoadFile("dat\\" + std::to_string(s.sector) + ".nsb"))
-                                try { built = wow::LoadScenery(*nsb); } catch (const std::exception&) {}
-                        // (round 570) a larger map: the scenery taken out to its scale, the towns where they were
-                        const auto [bigW, bigH] = grownSize(src);
-                        const bool larger = bigW > src.width || bigH > src.height;
-                        if (larger)
-                            built = landmaker::ScaledScenery(built, double(bigW - 1) / double(src.width - 1), double(bigH - 1) / double(src.height - 1));
-                        const std::vector<landmaker::TownMove> moves = larger ? std::vector<landmaker::TownMove>{} : townMoves(src, built);
-                        package::Made m = package::MakeSector(package::SectorSeed(landSeed, b.sector), src,
-                                                              package::WaterFor(warmap::Landlocked(b.sector)), withScenery ? &built : nullptr, &moves,
-                                                              bigW, bigH, netMatch || ini.GetBool("Modern", "Level made railways", true));
-                        if (!moves.empty()) SDL_Log("Multiverse: sector %d's towns moved: %d", b.sector, int(moves.size()));
-                        const landmaker::Land& made = m.land;
-                        res.SetGeneratedFile(base + ".cls", std::move(m.cls));
-                        res.SetGeneratedFile(base + ".atm", std::move(m.atm));
-                        // its mini-map, from the borrowed one's colours (the side's own: hmin or mmin)
+                        procmap::Request q;
+                        q.seed = package::SectorSeed(landSeed, b.sector);
+                        // (round 648, phase 13: "Make this sector again") a sub-seed set for this sector (sectorseed=)
+                        if (!skirmishLand)
+                            if (const int sub = skirmish::SectorSubSeed(*playingEarth, b.sector))
+                            {
+                                q.seed = skirmish::WithSubSeed(q.seed, sub);
+                                SDL_Log("Multiverse: sector %d's map made again, sub-seed %d", b.sector, sub);
+                            }
+                        q.width = src.width;
+                        q.height = src.height;
+                        if (src.header[9]) q.cell = int32_t(src.header[9]);
+                        if (src.header[10]) q.rowStep = int32_t(src.header[10]);
+                        if (src.header[11]) q.heightScale = int32_t(src.header[11]);
+                        q.coastal = !warmap::Landlocked(b.sector);
+                        q.frame = frame;
+                        if (const int gen = skirmishLand ? landSk->mapGen : playingEarth->mapGen) q.version = gen;   // (round 641: a line's own generator)
+                        // (round 642, mapgen=3) the railways the battle map will lay on it (BattleMap::LayMadeRails' own
+                        // plan), so its buildings and woods keep off them and the water under them is bridged
+                        if (earthRailMode)
+                            for (const railways::Line& line : earthRailLines)
+                            {
+                                std::vector<std::pair<double, double>> pts;
+                                for (const auto& pt : line.points) pts.push_back({ pt[0], pt[1] });
+                                q.rails.push_back(std::move(pts));
+                            }
+                        else if (!skirmishLand)
+                        {
+                            const Landscape here = Landscape::Create(src);
+                            const double rw = here.WorldWidth(), rh = double((int64_t(here.Height()) * here.Cell()) >> 16);
+                            for (const railways::Line& line : railways::PlanFromPlaces(package::SectorSeed(playingEarth->seed, b.sector), railPlaces(), rw, rh))
+                            {
+                                std::vector<std::pair<double, double>> pts;
+                                for (const auto& pt : line.points) pts.push_back({ pt[0], pt[1] });
+                                q.rails.push_back(std::move(pts));
+                            }
+                        }
+                        for (const procmap::Way& w : ways)
+                        {
+                            q.keepDry.push_back({ w.landX, w.landY, 6 });
+                            q.roadEnds.push_back({ w.landX, w.landY });
+                            if (q.coastal && w.boat) q.boatEntries.push_back({ w.boatX, w.boatY });
+                        }
+                        if (ways.empty())
+                        for (int previous = 1; previous <= 99; previous++)
+                            for (int moveClass : { 0, 5 })
+                            {
+                                int x = 0, y = 0;
+                                deploy::EntryPoint(previous, s.sector, moveClass, x, y);
+                                if (!x && !y) continue;
+                                if (moveClass == 5) { if (q.coastal) q.boatEntries.push_back({ x, y }); }
+                                else { q.keepDry.push_back({ x, y, 6 }); q.roadEnds.push_back({ x, y }); }
+                            }
+                        for (int f = 0; f < 2; f++)
+                        {
+                            const std::vector<WarMap::AiSite> sites = map->FactionSitesIn(f, b.sector);
+                            for (const WarMap::AiSite& a : sites)
+                            {
+                                q.keepDry.push_back({ a.x, a.y, 4 });
+                                q.sites.push_back({ a.x, a.y, a.type });     // (round 643, mapgen=4: no road across it)
+                            }
+                            if (!sites.empty()) q.roadEnds.push_back({ sites.front().x, sites.front().y });
+                        }
+                        // (round 654, mapgen=11) a side's home made as its capital: London's river past the Humans' HQ,
+                        // the Grampians' stepped ring under the Martians' (its HQ the capital's site the home's plan has,
+                        // FrontEnd's ByLand and WarMap::SkirmishBase; the reach its base's farthest site)
+                        if (!skirmishLand)
+                            for (int f = 0; f < 2; f++)
+                            {
+                                if (b.sector != (f == 0 ? geo.humanHome : geo.martianHome)) continue;
+                                const std::vector<WarMap::AiSite> sites = map->FactionSitesIn(f, b.sector);
+                                if (sites.empty()) continue;
+                                const int capitalType = f == 0 ? 278 : 830, post = f == 0 ? 58 : 120;
+                                const WarMap::AiSite* hq = &sites.front();
+                                for (const WarMap::AiSite& a : sites) if (a.type == capitalType) { hq = &a; break; }
+                                if (hq->type != capitalType)
+                                    for (const WarMap::AiSite& a : sites) if (a.type == post) { hq = &a; break; }
+                                int reach = 0;
+                                for (const WarMap::AiSite& a : sites)
+                                    if (a.x && a.y) reach = std::max(reach, int(std::lround(std::hypot(double(a.x - hq->x), double(a.y - hq->y)))));
+                                q.capital = f + 1;
+                                q.capitalX = hq->x;
+                                q.capitalY = hq->y;
+                                q.capitalReach = reach;
+                                SDL_Log("Multiverse: sector %d is the %s' home, made as %s round %d,%d (its base %d world units across)", b.sector,
+                                        f == 0 ? "Humans" : "Martians", f == 0 ? "London (a broad river past it)" : "the Grampians (a stepped ring)", hq->x, hq->y, reach * 2);
+                            }
+                        procmap::Made m = procmap::Make(q);
+                        if (m.cls.empty()) throw std::runtime_error("nothing made");
                         char mini[48];
                         std::snprintf(mini, sizeof mini, res.Human() ? "maps\\hmin%02d.spr" : "maps\\mmin%02d.spr", s.sector);
                         if (const IndexedImage* original = res.GetFileImage(mini))
-                            res.SetGeneratedImage(base + (res.Human() ? "h.spr" : "m.spr"), landmaker::MakeMiniMap(made, src, *original));
-                        SDL_Log("Multiverse: sector %d's battle map made (%d x %d, its ground %s's)", b.sector, made.width, made.height, borrowed.c_str());
+                            res.SetGeneratedImage(base + (res.Human() ? "h.spr" : "m.spr"), procmap::MiniMap(m.land, src, *original));
+                        res.SetGeneratedFile("dat\\" + std::string(file) + ".nsb", WriteScenery(m.scenery));
+                        SDL_Log("Multiverse: sector %d's procedural battle map made (seed 0x%016llx, %d x %d, %s, looks %d, mapgen %d): %d rivers, %d road cells, %d tree circles, %d joined, %d settlements, %d buildings, %d lamps, %d bridges, %d necks, %d railways, %d railway bridges, %d embankments, %d docks",
+                                b.sector, static_cast<unsigned long long>(q.seed), m.land.width, m.land.height, q.frame.Empty() ? "from the seed" : "matching the war map", m.looksIndex, q.version,
+                                m.rivers, m.roads, m.trees, m.joined, m.settlements, m.buildings, m.lamps, m.bridges, m.necks, int(q.rails.size()), m.railBridges, m.embankments, m.docks);
+                        // (round 650, docs/PROCEDURAL-MAPS.md phase 14) how long it took, and where
+                        {
+                            std::string stages;
+                            for (const auto& [stageName, ms] : m.timings) stages += std::string(stages.empty() ? "" : ", ") + stageName + " " + std::to_string(int(ms + 0.5));
+                            SDL_Log("Multiverse: sector %d's map made in %d ms (%s)", b.sector, int(m.totalMs + 0.5), stages.c_str());
+                        }
+                        for (const auto& [px, py] : m.places) SDL_Log("Multiverse: a settlement at cell %d,%d", px, py);
+                        for (const auto& [px, py] : m.docksAt) SDL_Log("Multiverse: docks at cell %d,%d", px, py);
+                        // (round 651, a developer's) WOWENGINE_MAPGEN_OUT=<folder>: the made map's files written there too
+                        // (<sk|mv>NN.cls, .atm, .nsb), to look at with wowdump's tools
+                        if (const char* out = std::getenv("WOWENGINE_MAPGEN_OUT"))
+                        {
+                            const std::string at = std::string(out) + "/" + file;
+                            auto put = [](const std::string& path, const std::vector<uint8_t>& bytes) {
+                                if (FILE* fh = std::fopen(path.c_str(), "wb")) { std::fwrite(bytes.data(), 1, bytes.size(), fh); std::fclose(fh); }
+                            };
+                            put(at + ".cls", m.cls);
+                            put(at + ".atm", m.atm);
+                            put(at + ".nsb", WriteScenery(m.scenery));
+                            SDL_Log("Multiverse: sector %d's map written to %s.*", b.sector, at.c_str());
+                        }
+                        res.SetGeneratedFile(base + ".cls", std::move(m.cls));
+                        res.SetGeneratedFile(base + ".atm", std::move(m.atm));
                     }
-                    catch (const std::exception& e) { SDL_Log("Multiverse: sector %d's battle map not made: %s", b.sector, e.what()); }
+                    catch (const std::exception& e) { SDL_Log("Multiverse: sector %d's procedural battle map not made: %s", b.sector, e.what()); }
                 }
-                else SDL_Log("Multiverse: sector %d's battle map not made: %s's files not read", b.sector, borrowed.c_str());
+                else
+                {
+                    const std::string borrowed = name->second.substr(0, name->second.rfind('.'));
+                    auto cls = res.LoadFile("maps\\" + borrowed + ".cls");
+                    auto atm = res.LoadFile("maps\\" + borrowed + ".atm");
+                    if (cls && atm)
+                    {
+                        try
+                        {
+                            const Terrain src = Terrain::Load(*cls, *atm);
+                            // (round 376: core/Package's, which the pack for the original game makes them with too)
+                            // (round 536) with lands=2, the original's ground kept round its built places (its scenery)
+                            std::vector<SceneryObject> built;
+                            const bool withScenery = landsKind >= 2;
+                            if (withScenery)
+                                if (auto nsb = res.LoadFile("dat\\" + std::to_string(s.sector) + ".nsb"))
+                                    try { built = wow::LoadScenery(*nsb); } catch (const std::exception&) {}
+                            // (round 570) a larger map: the scenery taken out to its scale, the towns where they were
+                            const auto [bigW, bigH] = grownSize(src);
+                            const bool larger = bigW > src.width || bigH > src.height;
+                            if (larger)
+                                built = landmaker::ScaledScenery(built, double(bigW - 1) / double(src.width - 1), double(bigH - 1) / double(src.height - 1));
+                            const std::vector<landmaker::TownMove> moves = larger ? std::vector<landmaker::TownMove>{} : townMoves(src, built);
+                            package::Made m = package::MakeSector(package::SectorSeed(landSeed, b.sector), src,
+                                                                  package::WaterFor(warmap::Landlocked(b.sector)), withScenery ? &built : nullptr, &moves,
+                                                                  bigW, bigH, netMatch || ini.GetBool("Modern", "Level made railways", true));
+                            if (!moves.empty()) SDL_Log("Multiverse: sector %d's towns moved: %d", b.sector, int(moves.size()));
+                            const landmaker::Land& made = m.land;
+                            res.SetGeneratedFile(base + ".cls", std::move(m.cls));
+                            res.SetGeneratedFile(base + ".atm", std::move(m.atm));
+                            // its mini-map, from the borrowed one's colours (the side's own: hmin or mmin)
+                            char mini[48];
+                            std::snprintf(mini, sizeof mini, res.Human() ? "maps\\hmin%02d.spr" : "maps\\mmin%02d.spr", s.sector);
+                            if (const IndexedImage* original = res.GetFileImage(mini))
+                                res.SetGeneratedImage(base + (res.Human() ? "h.spr" : "m.spr"), landmaker::MakeMiniMap(made, src, *original));
+                            SDL_Log("Multiverse: sector %d's battle map made (%d x %d, its ground %s's)", b.sector, made.width, made.height, borrowed.c_str());
+                        }
+                        catch (const std::exception& e) { SDL_Log("Multiverse: sector %d's battle map not made: %s", b.sector, e.what()); }
+                    }
+                    else SDL_Log("Multiverse: sector %d's battle map not made: %s's files not read", b.sector, borrowed.c_str());
+                }
             }
             if (res.LoadFile(base + ".cls"))
             {
@@ -4014,7 +4428,13 @@ namespace wow
                 auto madeCls = res.LoadFile(base + ".cls");
                 auto madeAtm = res.LoadFile(base + ".atm");
                 auto nsb = res.LoadFile("dat\\" + std::to_string(s.sector) + ".nsb");
-                if (lands >= 2 && madeCls && madeAtm && nsb)
+                if (lands == skirmish::ProceduralLands)
+                {
+                    // (round 640) its own trees, made with it
+                    const std::string sceneryFile = std::string("dat\\") + file + ".nsb";
+                    if (res.LoadFile(sceneryFile)) { s.sceneryFile = sceneryFile; s.loadScenery = true; }
+                }
+                else if (lands >= 2 && madeCls && madeAtm && nsb)
                 {
                     try
                     {
@@ -4059,15 +4479,18 @@ namespace wow
         // they actually flow from battlemap to battlemap as if they were connected") a made earth's rails=: each land
         // link of this sector's the seed gives a railway leaves its map at the point the units from that neighbour come
         // in by, and the neighbour's map has its end facing this one the same way
-        if (playingEarth && playingEarth->rails > 0 && warmap::Geo().generated)
+        if (earthRailMode)
         {
-            for (const int* nb = warmap::Neighbours(b.sector); *nb >= 0; nb++)
+            // (round 647, mapgen=8) the earth's own, as the procedural map was made knowing them
+            s.madeRailLines = earthRailLines;
+            s.railSeed = package::SectorSeed(playingEarth->seed, b.sector);
+            if (auto m8 = sectorMaps.find(8); m8 != sectorMaps.end()) s.railSourceMap = m8->second;
+            if (!earthRailLines.empty()) SDL_Log("Multiverse: sector %d's %zu railways from the earth's", b.sector, earthRailLines.size());
+        }
+        else if (playingEarth && playingEarth->rails > 0 && warmap::Geo().generated)
+        {
+            for (auto [x, y] : railPlaces())
             {
-                const int n = *nb;
-                if (!(warmap::RouteLinkKind(b.sector, n) & 1) || !railways::Linked(playingEarth->seed, b.sector, n, playingEarth->rails)) continue;
-                int x = 0, y = 0;
-                deploy::EntryPoint(warmap::EntrySector(b.sector, n), s.sector, 0, x, y);
-                if (!x && !y) continue;
                 if (s.scaleX > 0) x = int(std::lround(x * s.scaleX));
                 if (s.scaleY > 0) y = int(std::lround(y * s.scaleY));
                 s.railExits.push_back({ x, y });
@@ -4077,6 +4500,7 @@ namespace wow
             if (!s.railExits.empty()) SDL_Log("Multiverse: sector %d's railways toward %zu neighbours", b.sector, s.railExits.size());
         }
         s.stripCurvesChanged = [this](bool on) { ini.SetBool("Editor", "Road brush curves", on); };
+        s.walkKeyHeld = [this](int gameKey) { return WalkKeyHeld(gameKey); };     // (round 632)
         // (round 561) a battle skirmish's roads and railways: from its seed line, and back into it as they're drawn
         if (skirmishActive && skirmishActive->kind == skirmish::Kind::Battle)
             s.roadsEdited = [this](const std::string& roads) {
@@ -4716,8 +5140,9 @@ namespace wow
     // a day's touch for every day of the year (TASKLIST).
     std::string FrontEnd::SeasonToday() const
     {
-        // (off by default, as the Modern options are: round 424, the owner)
-        if (!ini.GetBool("Modern", "Seasonal touches", false)) return {};
+        // (round 627, the owner: "just strip that ini option altogether, heck its one day a year, it doesnt need to be an
+        // ini option") always on: round 424's [Modern] "Seasonal touches" (off by default) is gone, taken out of the ini
+        // by settingstable::Retired
         int month = 0, day = 0;
         if (const char* forced = std::getenv("WOWENGINE_DATE"); forced && std::sscanf(forced, "%d-%d", &month, &day) == 2) {}
         else
@@ -5237,17 +5662,61 @@ namespace wow
         if (next == 0 || lw != w) battleZoom = next;
     }
 
+    // (round 631) the war map's zoom: + and - a wheel's step about the mouse, Z (steps 0) back to the game's own
+    // view; the zoom itself is WarMap's. [Modern] "War map zoom".
+    void FrontEnd::ZoomWar(int steps)
+    {
+        WarMap* map = screen ? dynamic_cast<WarMap*>(screen.get()) : nullptr;
+        if (!map || !ini.GetBool("Modern", "War map zoom", true)) return;
+        if (steps) map->WheelZoom(steps);
+        else map->ResetZoom();
+    }
+
     // MODERN (docs/MODERN.md "Key bindings"): the keys of the two maps can be changed in WoWRevived.ini's [Keys], an
     // entry for each action with the key's name ("Up", "Backspace", "F1", "R", "="; SDL's names). The game's
     // key for an action is what the map itself answers to, so a binding is a translation: the key set for an
     // action arrives as the game's key for it, and the game's key, once its action has another, as nothing
     // (unless another action has been given it).
-    int FrontEnd::BoundKey(int key, int group) const
+    int FrontEnd::BoundKey(int key, int group) const { return BoundKey(key, group, {}); }
+
+    // (round 632) walk about's held keys follow [Keys] too: a key is down that the walk's bindings turn into gameKey
+    // (the game key itself unless it has been given away, and any key set for its action). (Round 633) Held is what
+    // "Every key" makes of the keys and buttons held, so a mouse's or a pad's button held counts as well
+    bool FrontEnd::WalkKeyHeld(int gameKey) const
+    {
+        if (KeyHeld(gameKey) && BoundKey(gameKey, KeysWalk) == gameKey) return true;
+        for (const KeyAction& a : KeyActions(KeysWalk))
+        {
+            if (a.key != gameKey) continue;
+            const std::string name = ini.GetString("Keys", a.name, "");
+            if (name.empty()) continue;
+            const int set = input::KeyFromName(name);
+            if (set && set != gameKey && KeyHeld(set)) return true;
+        }
+        return false;
+    }
+
+    // (round 633) the keys and buttons held, as they were pressed (main.cpp tells each press and letting go)
+    void FrontEnd::NoteHeld(int key, bool down)
+    {
+        const auto at = std::find(held.begin(), held.end(), key);
+        if (down && at == held.end()) held.push_back(key);
+        else if (!down && at != held.end()) held.erase(at);
+    }
+
+    bool FrontEnd::KeyHeld(int gameKey) const
+    {
+        for (int k : held) if (BoundKey(k, KeysEvery) == gameKey) return true;
+        return false;
+    }
+
+    int FrontEnd::BoundKey(int key, int group, std::initializer_list<int> only) const
     {
         const auto& table = KeyActions(group);      // (update 350: the table shared with the Keys screen, Keys.cpp)
         struct Action { const char* name; int key; };
         std::vector<Action> list;
-        for (const KeyAction& a : table) list.push_back({ a.name, a.key });
+        for (const KeyAction& a : table)
+            if (only.size() == 0 || std::find(only.begin(), only.end(), a.key) != only.end()) list.push_back({ a.name, a.key });
         const Action* actions = list.data();
         const size_t count = list.size();
         bool freed = false;         // the key is the game's for an action that has been given another
@@ -5284,7 +5753,7 @@ namespace wow
         if (!steps) return;
         if (auto c = EarthWheel(steps)) { Execute(*c); return; }    // (round 371: the earth editor's row under the mouse)
         if (auto* p = dynamic_cast<MapPreviewMenu*>(screen.get()))                                   // (round 563)
-            if (auto c = p->WheelAt(steps, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0, (SDL_GetModState() & SDL_KMOD_CTRL) != 0)) { Execute(*c); return; }
+            if (auto c = p->WheelAt(steps, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0, (SDL_GetModState() & SDL_KMOD_CTRL) != 0, (SDL_GetModState() & SDL_KMOD_ALT) != 0)) { Execute(*c); return; }
         if (WarMap* map = dynamic_cast<WarMap*>(screen.get()))
         {
             // (round 584) the deposits before the wheel, so a turn of it on one sector's kind is one undo
@@ -5308,12 +5777,12 @@ namespace wow
                 }
                 return;
             }
-            if (map->WheelZoom(steps)) return;      // (MODERN, the owner: the war map's zoom)
         }
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->MapEditWheel(steps)) return;   // (MODERN: the map edit panel; in 3D, over the panel only)
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->Walking()) { b->WalkWheel(steps); return; }  // (round 544)
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->PlacingWheel(steps)) return;   // (round 607)
         ZoomBattle(steps);
+        ZoomWar(steps);     // (round 631)
     }
 
     void FrontEnd::ViewSizeFor(int desktopW, int desktopH, int& width, int& height)
@@ -5553,6 +6022,69 @@ namespace wow
         if (macroAt >= macroSteps.size() && macroWait == 0) macroSteps.clear();
     }
 
+    // (round 629, a player's notes: "camera keys with inertia, or locking the mouse"; the owner: "3 are worthwhile
+    // additional options") [Modern] "Lock mouse": 0 never, 1 while a map (the war map, a battle map) is up, 2 always
+    bool FrontEnd::MouseLockWanted() const
+    {
+        const int mode = std::clamp(ini.GetInt("Modern", "Lock mouse", 0), 0, 2);
+        if (mode == 2) return true;
+        return mode == 1 && screen && (screen->Id() == WarMap::Id || screen->Id() == BattleMap::Id);
+    }
+
+    // [Modern] "Smooth key scrolling": a scroll key (after [Keys]) held moves the view a little each update,
+    // speeding up to [Screen] "Scroll Speed" pixels an update (twice that with Ctrl) and slowing to a stop once
+    // let go; the game's own keys jump a sixteenth of the view a press (0x41A450, 0x4865E0). Not while walking about.
+    bool FrontEnd::SmoothScrollKey(int key, bool down)
+    {
+        const int bit = key == int(SDLK_UP) ? 1 : key == int(SDLK_DOWN) ? 2 : key == int(SDLK_LEFT) ? 4 : key == int(SDLK_RIGHT) ? 8 : 0;
+        if (!bit) return false;
+        if (!down)
+        {
+            const bool had = (heldScroll & bit) != 0;
+            heldScroll &= ~bit;
+            return had;
+        }
+        if (!screen || !ini.GetBool("Modern", "Smooth key scrolling", false)) return false;
+        if (screen->Id() != WarMap::Id && screen->Id() != BattleMap::Id) return false;
+        if (screen->Id() == BattleMap::Id && static_cast<const BattleMap*>(screen.get())->Walking()) return false;
+        if (glideScreen != screen.get()) { glideX = glideY = glideRestX = glideRestY = 0; glideScreen = screen.get(); }
+        heldScroll |= bit;
+        return true;
+    }
+
+    void FrontEnd::GlideUpdate()
+    {
+        if (!screen || screen.get() != glideScreen || !SDL_GetKeyboardFocus())
+        {
+            heldScroll = 0;
+            glideX = glideY = glideRestX = glideRestY = 0;
+            glideScreen = screen.get();
+            return;
+        }
+        if (!heldScroll && glideX == 0 && glideY == 0) return;
+        const float top = float(std::max(1, Screen::scrollSpeed)) * ((SDL_GetModState() & SDL_KMOD_CTRL) ? 2.0f : 1.0f);
+        const float wantX = ((heldScroll & 8) ? top : 0.0f) - ((heldScroll & 4) ? top : 0.0f);
+        const float wantY = ((heldScroll & 2) ? top : 0.0f) - ((heldScroll & 1) ? top : 0.0f);
+        // a quarter of the way to the wanted speed each update: up to speed in about a third of a second, and a
+        // glide to a stop as long once the key is up
+        glideX += (wantX - glideX) * 0.25f;
+        glideY += (wantY - glideY) * 0.25f;
+        if (!heldScroll && std::fabs(glideX) < 0.5f && std::fabs(glideY) < 0.5f) { glideX = glideY = glideRestX = glideRestY = 0; return; }
+        glideRestX += glideX;
+        glideRestY += glideY;
+        const int dx = int(glideRestX), dy = int(glideRestY);
+        glideRestX -= float(dx);
+        glideRestY -= float(dy);
+        if ((dx || dy) && !screen->ScrollBy(dx, dy)) { heldScroll = 0; glideX = glideY = glideRestX = glideRestY = 0; }
+    }
+
+    void FrontEnd::OnKeyUp(int key)
+    {
+        if (screen && heldScroll && (screen->Id() == BattleMap::Id || screen->Id() == WarMap::Id))
+            if (const int k = BoundKey(key, screen->Id() == BattleMap::Id ? KeysBattle : KeysWar)) SmoothScrollKey(k, false);
+        if (screen) screen->OnKeyUp(key);
+    }
+
     void FrontEnd::OnKey(int key)
     {
         if (MenuEditKey(key)) return;   // (round 586: the menu editor, Ctrl+F11)
@@ -5648,14 +6180,29 @@ namespace wow
         // MODERN: the maps' keys as [Keys] has them (a key with nothing bound to it any more does nothing)
         if (screen->Id() == BattleMap::Id || screen->Id() == WarMap::Id)
         {
+            // (round 632) walking about: walk about's own keys, and of the battle map's only its walk about and HUD keys
+            const bool walking = screen->Id() == BattleMap::Id && static_cast<BattleMap*>(screen.get())->Walking();
+            if (walking)
+            {
+                const int b = BoundKey(key, KeysBattle, { int(SDLK_F8), int(SDLK_F9), int(SDLK_F12) });
+                key = b != key ? b : BoundKey(key, KeysWalk);
+                if (!key) return;
+                if (key == int(SDLK_F12)) { KeepFavourite(); return; }
+                if (auto command = screen->OnKey(key)) Dispatch(*command, true);
+                return;
+            }
             // (round 385) the battle map editor's keys first, while the editor's on: its own bindings, then the map's
             if (screen->Id() == BattleMap::Id && static_cast<BattleMap*>(screen.get())->EditorOn())
             {
                 key = BoundKey(key, KeysBattleEditor);
                 if (!key) return;
             }
+            const int pressed = key;
             key = BoundKey(key, screen->Id() == BattleMap::Id ? KeysBattle : KeysWar);
             if (!key) return;
+            // (round 629) with smooth key scrolling a keyboard key's scroll is held, not a jump (a mouse or pad
+            // button bound to it keeps the jump: its letting go isn't a key's)
+            if (!input::IsMouse(pressed) && !input::IsPad(pressed) && SmoothScrollKey(key, true)) return;
         }
         // (round 578, V034-PLAN.md 5.14) any battle kept as a favourite ([Keys] "Battle keep favourite", F12)
         if (screen->Id() == BattleMap::Id && key == int(SDLK_F12)) { KeepFavourite(); return; }
@@ -5665,12 +6212,26 @@ namespace wow
             key = BoundKey(key, KeysWarEditor);
             if (!key) return;
         }
+        // (round 632) the earth drawing's keys (Ctrl+Z / Ctrl+Y, Escape and the Menu key stay as they are)
+        if (screen->Id() == 0x907B && !(SDL_GetModState() & SDL_KMOD_CTRL))
+        {
+            key = BoundKey(key, KeysDrawing);
+            if (!key) return;
+        }
         // MODERN: the battle's zoom
         if (screen->Id() == BattleMap::Id)
         {
             if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) ZoomBattle(1);
             else if (key == SDLK_MINUS || key == SDLK_KP_MINUS) ZoomBattle(-1);
             else if (key == SDLK_R && !(SDL_GetModState() & SDL_KMOD_CTRL)) ZoomBattle(0);     // (round 393: Ctrl+R the editor's)
+        }
+        // (round 631) the war map's, but + and - while the editor's picked units take them (their groups' size)
+        if (screen->Id() == WarMap::Id && !static_cast<WarMap*>(screen.get())->GroupKeysTaken())
+        {
+            const bool ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+            if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS) { ZoomWar(1); return; }
+            if (key == SDLK_MINUS || key == SDLK_KP_MINUS) { ZoomWar(-1); return; }
+            if (key == SDLK_Z && !ctrl) { ZoomWar(0); return; }    // (Ctrl+Z the undo's)
         }
         if (auto command = screen->OnKey(key)) Dispatch(*command, true);
     }
