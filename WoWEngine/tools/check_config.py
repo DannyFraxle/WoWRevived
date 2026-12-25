@@ -202,7 +202,7 @@ def cases(game):
     # ---- each Modern switch turned from its default ----
     flips = {
         "Upgraded buildings in battle": "0", "Unlimited building": "1", "Bridges stay broken": "1", "Bridge control": "1",
-        "Building from the war map": "1", "Enemy bases outlast their HQ": "1", "Skip briefings": "1",
+        "Building from the war map": "1", "More computer turrets": "1", "Enemy bases outlast their HQ": "1", "Skip briefings": "1",
         "Sticky popup menus": "1", "War map status strip": "1", "Selection keys": "0", "More save slots": "0",
         "Battle zoom": "0", "Music holds as the original": "1", "Walk about": "1", "Enhanced assets": "1",
         "Menu fade": "1", "Original Display Settings": "1",

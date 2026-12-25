@@ -68,6 +68,9 @@ namespace wow
         ~FrontEnd() { if (live == this) live = nullptr; }
 
         void Update();
+        // MODERN: once a drawn frame, before Draw, with the updates' worth of time since the last frame (1.0 = one
+        // update): what moves at the screen's rate (the war map's edge scroll)
+        void FrameTick(double updates);
         void Draw(Canvas& canvas) const;
         // The size the picture is to be for what is showing now (docs/MODERN.md "Resolution"): the view size of
         // [Screen] "Size" for the menus and the other 640 x 480 screens, which are centred in it over a background
@@ -115,6 +118,8 @@ namespace wow
         // [WoW Engine] "Windowed" and "Stretch", which the Modern Options menu can change while playing
         bool WindowedSetting() const { return ini.GetBool("WoW Engine", "Windowed", false); }
         bool StretchSetting() const { return ini.GetBool("WoW Engine", "Stretch", false); }
+        bool ScaleFxSetting() const { return ini.GetBool("Modern", "ScaleFX", false); }
+        int DitherSetting() const { const int v = ini.GetInt("Modern", "Dedithering", 0); return v < 0 ? 0 : v > 2 ? 2 : v; }
         void OnMouseButton(int x, int y, bool down);
         void OnRightButton(int x, int y, bool down);
         // The game deactivated (the window lost the focus, or the Pause key, 0x42CD40): no updates come, the music
@@ -485,6 +490,7 @@ namespace wow
         std::unique_ptr<Screen> QuitGame(int previous);     // 0x70, 0x409460
         std::unique_ptr<Screen> SoundControl(int previous); // 0x3ED, 0x4057F0
         std::unique_ptr<Screen> DisplaySettings(int previous); // 0x3EF, 0x4096D0
+        std::unique_ptr<Screen> View3DMenu(int previous);      // Display Settings' 3D rows, on their own menu
         std::unique_ptr<Screen> CriticalEvents(int previous);
         std::unique_ptr<Screen> ModernOptions(int previous);
         std::unique_ptr<Screen> ModernGameplay(int previous);

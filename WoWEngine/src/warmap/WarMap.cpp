@@ -4,11 +4,13 @@
 #include "core/EngineText.h"
 #include "core/Hash.h"
 #include "frontend/PanelLayer.h"
+#include "core/ScaledMap.h"
 #include "frontend/PopupRows.h"
 
 #include "core/Random.h"
 #include "core/Crumb.h"
 #include "warmap/AStar.h"
+#include "platform/Gpu3D.h"     // (gpu3d::frameAlpha: the frame's place between updates, for the icons' pulse)
 
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_keycode.h>
@@ -132,8 +134,67 @@ namespace wow
         MakeViews();
     }
 
-    int WarMap::ViewW() const { return viewW; }
-    int WarMap::ViewH() const { return viewH; }
+    // (the map's pixels the view covers: the picture's at the zoom of 1, more zoomed out, fewer zoomed in)
+    int WarMap::ViewW() const { return zoom == 1.0f ? viewW : std::max(1, int(float(viewW) / zoom + 0.5f)); }
+    int WarMap::ViewH() const { return zoom == 1.0f ? viewH : std::max(1, int(float(viewH) / zoom + 0.5f)); }
+
+    // MODERN (the owner: "a mouse wheel zoom"): zoomed out no further than the map still filling the view (none at
+    // all where the picture is already as large as the map), in as far as three times
+    float WarMap::MinZoom() const
+    {
+        const float fit = std::max(float(viewW) / float(std::max(1, MapW())), float(viewH) / float(std::max(1, MapH())));
+        // MODERN: a view past 1920 x 1080 (the map's own size) fills itself with the map rather than black round it
+        if (fit > 1.0f && (viewW > 1920 || viewH > 1080)) return std::min(fit, 3.0f);
+        return std::min(1.0f, fit);
+    }
+
+    void WarMap::SetZoom(float z, int hudAtX, int hudAtY)
+    {
+        z = std::clamp(z, MinZoom(), 3.0f);
+        if (std::fabs(z - 1.0f) < 0.04f) z = 1.0f;     // (back to the picture's own pixels near 1)
+        if (z == zoom) return;
+        // the map's point under the mouse (the view's middle without one) stays where it is
+        if (hudAtX < 0 || hudAtY < 0) { hudAtX = hudW / 2; hudAtY = hudH / 2; }
+        const int mx = cameraX + MapX(hudAtX), my = cameraY + MapY(hudAtY);
+        zoom = z;
+        cameraX = mx - MapX(hudAtX);
+        cameraY = my - MapY(hudAtY);
+        Clamp();
+        if (hovered != previewSector) BuildPreview(hovered);
+    }
+
+    bool WarMap::WheelZoom(int steps)
+    {
+        if (!steps || infoPage || infoBox || !popup.empty() || buildWindow) return false;
+        SetZoom(zoom * float(std::pow(1.15, double(steps))), mouseX, mouseY);
+        return true;
+    }
+
+    // MODERN (the owner: "scroll at screen fps"): 0x484DF0's edge scroll, its step an update spread over the frames
+    // drawn: the same speed, smooth at the monitor's rate
+    void WarMap::FrameScroll(double updates)
+    {
+        frameScrolling = true;
+        if (updates <= 0 || mouseX < 0 || dragging) { scrollRestX = scrollRestY = 0; return; }
+        const int vw = ViewW(), vh = ViewH();
+        const int mx = MapX(mouseX), my = MapY(mouseY);
+        const int edgeX = int(float(EdgeZoneNow()) / zoom), edgeY = edgeX;     // (the border's screen pixels)
+        if (mx > edgeX && mx < vw - edgeX && my > edgeY && my < vh - edgeY) { scrollRestX = scrollRestY = 0; return; }
+        // (the same speed on the screen at any zoom: zoomed out, more of the map's pixels go by)
+        const double div = std::max(1, (vw / 2) / scrollStep), k = std::min(updates, 5.0) / double(zoom);
+        scrollRestX -= double(vw / 2 - mx) / div * k;
+        scrollRestY -= double(vh / 2 - my) / div * k;
+        const int stepX = int(scrollRestX), stepY = int(scrollRestY);
+        scrollRestX -= stepX;
+        scrollRestY -= stepY;
+        if (!stepX && !stepY) return;
+        const int wasX = cameraX, wasY = cameraY;
+        cameraX += stepX;
+        cameraY += stepY;
+        Clamp();
+        if (cameraX == wasX) scrollRestX = 0;
+        if (cameraY == wasY) scrollRestY = 0;
+    }
 
     // MODERN FIX (docs/MODERN.md "Resolution"): the view is the view size, not always 640 x 480. The game's picture
     // is 1498 wide; for a view wider than that WoWRevived's wider ones (1921, the original at their left) are read
@@ -155,7 +216,7 @@ namespace wow
     {
         w = std::max(GameW, w);
         h = std::max(GameH, h);
-        const int cx = cameraX + viewW / 2, cy = cameraY + viewH / 2;
+        const int cx = cameraX + ViewW() / 2, cy = cameraY + ViewH() / 2;
         if (hudW == viewW && hudH == viewH) { hudW = w; hudH = h; }     // (the panels' space follows unless scaled)
         viewW = w;
         viewH = h;
@@ -173,8 +234,9 @@ namespace wow
         map = sectorMap = nullptr;      // read again (the lazy load in Update), whichever they now are
         map = res.GetFrame(warmap::MapGType);
         sectorMap = res.GetFrame(warmap::SectorMapGType);
-        cameraX = cx - viewW / 2;
-        cameraY = cy - viewH / 2;
+        zoom = std::clamp(zoom, MinZoom(), 3.0f);      // (the furthest out depends on the picture's size)
+        cameraX = cx - ViewW() / 2;
+        cameraY = cy - ViewH() / 2;
         Clamp();
         LayoutAll();
     }
@@ -949,6 +1011,8 @@ namespace wow
         DropPod(hours);
         Crumb("war map hour: sectors (repairs, production)");
         for (Counter& k : counters) k.intel = std::max(0, k.intel - hours);
+        // a factory whose constructor is gone or whose sector has changed hands stops building (its queue cancelled)
+        CancelLostFactories();
         for (int s = 1; s <= warmap::Count(); s++)
         {
             // each object's hourly step (0x446310 -> 0x429B80): the repairers' work, by the sector's lists, the units
@@ -1400,8 +1464,8 @@ namespace wow
             }
         }
         // (the view's corner as the game's 640 x 480 screen would have it about the same middle)
-        s.warMap[0] = uint32_t(cameraX + viewW / 2 - GameW / 2);
-        s.warMap[1] = uint32_t(cameraY + viewH / 2 - GameH / 2);
+        s.warMap[0] = uint32_t(cameraX + ViewW() / 2 - GameW / 2);
+        s.warMap[1] = uint32_t(cameraY + ViewH() / 2 - GameH / 2);
         s.warMap[2] = uint32_t(selected);
         s.warMap[3] = uint32_t(viewMode);
         s.hours = game.ticks;
@@ -2044,12 +2108,15 @@ namespace wow
         // 0x484DF0 (the war map view's tick): with the mouse within the border of an edge, the view moves by the
         // mouse's distance from the centre over (half the width / Scroll Speed), both ways at once (0x7A)
         // *Provisional*: the border is the full-screen one (4); in a window the game uses 32
-        if (mouseX >= 0 && !dragging &&
-            !(MapX(mouseX) > EdgeZoneNow() && MapX(mouseX) < viewW - EdgeZoneNow() && MapY(mouseY) > EdgeZoneNow() && MapY(mouseY) < viewH - EdgeZoneNow()))
+        // MODERN (the owner): where the frames drawn call FrameScroll it moves the view at the screen's rate instead;
+        // a run that draws nothing (a script, a replay) still scrolls here, an update's step at a time
+        const int vw = ViewW(), vh = ViewH();
+        if (!frameScrolling && mouseX >= 0 && !dragging &&
+            !(MapX(mouseX) > EdgeZoneNow() && MapX(mouseX) < vw - EdgeZoneNow() && MapY(mouseY) > EdgeZoneNow() && MapY(mouseY) < vh - EdgeZoneNow()))
         {
-            const int div = std::max(1, (viewW / 2) / scrollStep);
-            cameraX -= (viewW / 2 - MapX(mouseX)) / div;
-            cameraY -= (viewH / 2 - MapY(mouseY)) / div;
+            const int div = std::max(1, (vw / 2) / scrollStep);
+            cameraX -= (vw / 2 - MapX(mouseX)) / div;
+            cameraY -= (vh / 2 - MapY(mouseY)) / div;
             Clamp();
         }
         PanelLayout panel = Panel();
@@ -2071,8 +2138,59 @@ namespace wow
     void WarMap::Draw(Canvas& canvas) const
     {
         Crumb("war map: drawing");
-        DrawMap(canvas);
-        DrawCounterDrag(canvas);    // (round 479) the editor's carried counters
+        const int lw = ViewW(), lh = ViewH(), W = canvas.Width(), H = canvas.Height();
+        if (zoom == 1.0f || (lw == W && lh == H))
+        {
+            DrawMap(canvas);
+            DrawCounterDrag(canvas);    // (round 479) the editor's carried counters
+        }
+        else
+        {
+            // MODERN (the wheel's zoom): the map drawn at the map's own pixels for the part in view, then scaled onto
+            // the picture: in, each pixel repeated; out, the corners of the pixels a picture pixel covers averaged
+            const bool scaled = scaleFxEnlarge && lw < W && lh < H && DrawScaled(canvas, lw, lh);
+            if (!scaled)
+            {
+            zoomLayer.assign(size_t(lw) * size_t(lh), 0xFF000000u);
+            Canvas layer(zoomLayer.data(), lw, lh, res);
+            DrawMap(layer);
+            DrawCounterDrag(layer);
+            // ([Modern] "ScaleFX", "Dedithering") zoomed in: the map and its counters upscaled by the filters
+            // (frontend/PanelLayer.h) in place of each pixel repeated
+            if ((scaleFxEnlarge || ditherEnlarge > 0) && lw < W && lh < H)
+                ScaleInto(zoomLayer.data(), lw, lh, canvas.Pixels(), W, H);
+            else
+            {
+                uint32_t* out = canvas.Pixels();
+                std::vector<int> x0(static_cast<size_t>(W)), x1(static_cast<size_t>(W));
+                for (int x = 0; x < W; x++)
+                {
+                    x0[size_t(x)] = std::min(lw - 1, int(int64_t(x) * lw / W));
+                    x1[size_t(x)] = std::clamp(int(int64_t(x + 1) * lw / W) - 1, x0[size_t(x)], lw - 1);
+                }
+                const bool average = lw > W;
+                for (int y = 0; y < H; y++)
+                {
+                    const int y0 = std::min(lh - 1, int(int64_t(y) * lh / H));
+                    const int y1 = std::clamp(int(int64_t(y + 1) * lh / H) - 1, y0, lh - 1);
+                    const uint32_t* a = &zoomLayer[size_t(y0) * size_t(lw)];
+                    const uint32_t* b = &zoomLayer[size_t(y1) * size_t(lw)];
+                    uint32_t* dst = out + size_t(y) * size_t(W);
+                    if (!average)
+                        for (int x = 0; x < W; x++) dst[x] = a[x0[size_t(x)]];
+                    else
+                        for (int x = 0; x < W; x++)
+                        {
+                            const uint32_t p = a[x0[size_t(x)]], q = a[x1[size_t(x)]], r = b[x0[size_t(x)]], s = b[x1[size_t(x)]];
+                            // each channel's four summed without carrying into the next (two channels at a time)
+                            const uint32_t rb = ((p & 0xFF00FFu) + (q & 0xFF00FFu) + (r & 0xFF00FFu) + (s & 0xFF00FFu)) >> 2 & 0xFF00FFu;
+                            const uint32_t g = ((p & 0xFF00u) + (q & 0xFF00u) + (r & 0xFF00u) + (s & 0xFF00u)) >> 2 & 0xFF00u;
+                            dst[x] = 0xFF000000u | rb | g;
+                        }
+                }
+            }
+            }
+        }
         LayPanels(canvas.Pixels(), canvas.Width(), canvas.Height(), hudW, hudH, panelUnder, panelOver, [&](uint32_t* pixels, int w, int h) {
             Canvas panels(pixels, w, h, res);
             DrawPanels(panels);
@@ -2146,6 +2264,110 @@ namespace wow
         }
     }
 
+    std::array<int, 256> WarMap::GroundLevels() const
+    {
+        // every pixel takes its colour from the level its sector map value has
+        std::array<int, 256> lv = levels;
+        // every border, from the owners either side (a coastline has the sea on its other side)
+        std::array<int, 256> sideA{}, sideB{};
+        for (int sector = 1; sector <= warmap::Count(); sector++)
+            for (int border : warmap::Borders(sector))
+                if (border > 0 && border < 256) (sideA[size_t(border)] ? sideB : sideA)[size_t(border)] = sector;
+        for (int border = 1; border < 256 && warmap::BorderValue(border) < 256; border++)
+        {
+            int a = sideA[size_t(border)], b = sideB[size_t(border)];
+            if (!a) continue;
+            int level = PlainBorderLevel;
+            if (selected && (a == selected || b == selected)) level = SelectedBorderLevel;
+            else if (hovered && (a == hovered || b == hovered)) level = HoverBorderLevel;
+            else
+            {
+                // each side's holder (0x43CA30), no one unless it has its command building there finished
+                // (0x41DC1A-0x41DC47, 0x43C990), the sea no one
+                int oa = a && HasCommandPost(a) ? owner[size_t(a)] : 2, ob = b && HasCommandPost(b) ? owner[size_t(b)] : 2;
+                if (oa != ob)
+                {
+                    if (oa == 2 || ob == 2) level = (oa == 0 || ob == 0) ? OwnBorderLevel : EnemyBorderLevel;
+                    else level = FrontLevel;
+                }
+            }
+            lv[size_t(warmap::BorderValue(border))] = level;
+        }
+        return lv;
+    }
+
+    bool WarMap::DrawScaled(Canvas& canvas, int lw, int lh) const
+    {
+        const IndexedImage* m = map;
+        const IndexedImage* s = sectorMap;
+        const ShadeTable* shade = res.ShadeFor(warmap::MapGType);
+        if (!m || !s || !shade || lw <= 0 || lh <= 0) return false;
+        const int mw = m->width, mh = m->height;
+        const std::array<int, 256> lv = GroundLevels();
+        const uint32_t* palettes[256];
+        uint64_t key = 1469598103934665603ull;
+        auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
+        mix(reinterpret_cast<uintptr_t>(m->pixels.data()));
+        mix(reinterpret_cast<uintptr_t>(s->pixels.data()));
+        mix(uint64_t(res.Generation()));
+        mix(uint64_t(ditherEnlarge));
+        for (int v = 0; v < 256; v++)
+        {
+            palettes[v] = shade->Level(lv[size_t(v)]);
+            mix(uint64_t(lv[size_t(v)]));
+        }
+        for (int i = 0; i < 256; i++) mix(palettes[0][i] | uint64_t(palettes[255][i]) << 32);     // (the colours themselves)
+
+        if (!atlas.scaled || key != atlas.key)
+        {
+            atlas.key = key;
+            atlas.flat.resize(size_t(mw) * size_t(mh));
+            RowPool::Shared()->For(mh, [&](int y) {
+                const size_t row = size_t(y) * size_t(mw);
+                for (int x = 0; x < mw; x++) atlas.flat[row + size_t(x)] = palettes[s->pixels[row + size_t(x)]][m->pixels[row + size_t(x)]];
+            });
+            const uint32_t* from = atlas.flat.data();
+            if (ditherEnlarge > 0)
+            {
+                if (!atlas.even) atlas.even = std::make_unique<Dedither>();
+                from = atlas.even->Apply(from, mw, mh, ditherEnlarge);
+            }
+            if (!atlas.ground) atlas.ground = std::make_unique<ScaleFx>();
+            atlas.scaled = atlas.ground->Apply(from, mw, mh);
+        }
+
+        // the view's part of the ground, its weather, and on that what lies over the map
+        const size_t size = size_t(lw) * size_t(lh);
+        atlas.view.assign(size, 0xFF000000u);
+        const int dx = cameraX < 0 ? -cameraX : 0, dy = cameraY < 0 ? -cameraY : 0;
+        const int sx = std::max(cameraX, 0), sy = std::max(cameraY, 0);
+        const int w = std::min(lw - dx, mw - sx), h = std::min(lh - dy, mh - sy);
+        for (int y = 0; y < h; y++)
+            std::copy_n(atlas.flat.data() + size_t(sy + y) * size_t(mw) + size_t(sx), std::max(0, w), atlas.view.data() + size_t(dy + y) * size_t(lw) + size_t(dx));
+        atlas.weathered = atlas.view;
+        if (movingWeather > 0 && w > 0 && h > 0) DrawMovingWeather(atlas.weathered.data(), lw, s, dx, dy, sx, sy, w, h);
+        zoomLayer = atlas.weathered;
+        Canvas layer(zoomLayer.data(), lw, lh, res);
+        DrawOverMap(layer);
+        DrawCounterDrag(layer);
+        for (size_t i = 0; i < size; i++)
+            if (zoomLayer[i] == atlas.weathered[i]) zoomLayer[i] = ScaledMap::Clear;
+        if (!atlas.above) atlas.above = std::make_unique<ScaleFx>();
+
+        ScaledMap scaled;
+        scaled.atlas = atlas.scaled;
+        scaled.mapW = mw;
+        scaled.mapH = mh;
+        scaled.over = atlas.above->Apply(zoomLayer.data(), lw, lh);
+        if (movingWeather > 0) { scaled.ground = atlas.view.data(); scaled.weathered = atlas.weathered.data(); }
+        scaled.viewW = lw;
+        scaled.viewH = lh;
+        scaled.left = cameraX;
+        scaled.top = cameraY;
+        scaled.Draw(canvas.Pixels(), canvas.Width(), canvas.Height());
+        return true;
+    }
+
     void WarMap::DrawMap(Canvas& canvas) const
     {
         const IndexedImage* m = map;
@@ -2153,33 +2375,7 @@ namespace wow
         const ShadeTable* shade = res.ShadeFor(warmap::MapGType);
         if (m && s && shade)
         {
-            // every pixel takes its colour from the level its sector map value has
-            std::array<int, 256> lv = levels;
-            // every border, from the owners either side (a coastline has the sea on its other side)
-            std::array<int, 256> sideA{}, sideB{};
-            for (int sector = 1; sector <= warmap::Count(); sector++)
-                for (int border : warmap::Borders(sector))
-                    if (border > 0 && border < 256) (sideA[size_t(border)] ? sideB : sideA)[size_t(border)] = sector;
-            for (int border = 1; border < 256 && warmap::BorderValue(border) < 256; border++)
-            {
-                int a = sideA[size_t(border)], b = sideB[size_t(border)];
-                if (!a) continue;
-                int level = PlainBorderLevel;
-                if (selected && (a == selected || b == selected)) level = SelectedBorderLevel;
-                else if (hovered && (a == hovered || b == hovered)) level = HoverBorderLevel;
-                else
-                {
-                    // each side's holder (0x43CA30), no one unless it has its command building there finished
-                    // (0x41DC1A-0x41DC47, 0x43C990), the sea no one
-                    int oa = a && HasCommandPost(a) ? owner[size_t(a)] : 2, ob = b && HasCommandPost(b) ? owner[size_t(b)] : 2;
-                    if (oa != ob)
-                    {
-                        if (oa == 2 || ob == 2) level = (oa == 0 || ob == 0) ? OwnBorderLevel : EnemyBorderLevel;
-                        else level = FrontLevel;
-                    }
-                }
-                lv[size_t(warmap::BorderValue(border))] = level;
-            }
+            const std::array<int, 256> lv = GroundLevels();
             const uint32_t* palettes[256];
             for (int v = 0; v < 256; v++) palettes[v] = shade->Level(lv[size_t(v)]);
             uint32_t* out = canvas.Pixels();
@@ -2200,6 +2396,11 @@ namespace wow
             if (movingWeather > 0) DrawMovingWeather(out, canvas.Width(), s, dx, dy, sx, sy, w, h);
         }
 
+        DrawOverMap(canvas);
+    }
+
+    void WarMap::DrawOverMap(Canvas& canvas) const
+    {
         // Routes: an arrow from each travelling counter through the rest of its points. A route that has set off has
         // its arrow's +0x14 bit 0 (0x425770 / 0x4257C0), which 0x49CDB0 passes as the rasteriser's flag 8 (0xC, not 4):
         // the span routine that skips texel 0 and mixes through the blend table, translucent. It's cleared while the
@@ -2266,8 +2467,7 @@ namespace wow
                     const IndexedImage* face = res.GetFrame(0x77, k.frame);
                     const int cw = face ? face->width : 32, ch = face ? face->height : 32;
                     int frame = 0x94;
-                    Canvas::Blend blend = Canvas::Blend::Opaque;
-                    bool shown = true;
+                    int alpha = 256;
                     if (f->second.queue.busy)
                     {
                         auto u = unitData.find(f->second.queue.entries.front().type);
@@ -2285,12 +2485,21 @@ namespace wow
                             const int pause = (10 - int(double(eff) * 10.0)) * 6;
                             if (animation > k.iconSince + pause) { k.iconPhase = 0; k.iconSince = animation; }
                         }
-                        else k.iconPhase++;
-                        shown = k.iconPhase >= 1 && k.iconPhase <= 6;
-                        if (k.iconPhase == 1 || k.iconPhase == 6) blend = Canvas::Blend::Translucent;
+                        // MODERN (the owner: "pulse over a few frames rather than flash"): the game's blink (0x42BC90,
+                        // a step a draw: phases 1 and 6 at 50%, 2-5 solid, 0, 7 and 8 not shown) is a fade in and out
+                        // over IconPulse updates instead, smooth between them at the screen's rate; the pause after it
+                        // is the game's, from the pulse's start
+                        alpha = 0;
+                        if (k.iconPhase != 8)
+                        {
+                            constexpr double IconPulse = 18.0;      // (about 0.6 s)
+                            const double t = (double(std::max(0, animation - k.iconSince)) + gpu3d::frameAlpha) / IconPulse;
+                            if (t >= 1.0) k.iconPhase = 8;
+                            else alpha = int(256.0 * std::sin(t * 3.14159265358979));
+                        }
                     }
-                    if (const IndexedImage* icon = res.GetFrame(0x76, frame); icon && shown)
-                        canvas.DrawSprite(0x76, frame, x + cw - icon->width + 2, y + ch - icon->height + 2, 0, blend);
+                    if (const IndexedImage* icon = res.GetFrame(0x76, frame); icon && alpha > 0)
+                        canvas.DrawSpriteAlpha(0x76, frame, x + cw - icon->width + 2, y + ch - icon->height + 2, alpha);
                 }
             // the repair icon (GType 0x76 frame 0x95): while one of the object's battle units is being repaired
             // (0x4299C0), in the production icon's place. *Provisional*: drawn solid whenever no production icon
@@ -2452,13 +2661,13 @@ namespace wow
                 // short of the size (the owner's frame: 42 x 32 pixels, its top 121 down)
                 // (the mini-map is the game's picture's width, 1498, whatever is read: a wider view's box is cut off
                 // at its edge)
-                int bw = std::min(MiniW - 2, MiniW * viewW / warmap::MapWidth), bh = std::min(MiniH - 2, MiniH * viewH / warmap::MapHeight);
+                int bw = std::min(MiniW - 2, MiniW * ViewW() / warmap::MapWidth), bh = std::min(MiniH - 2, MiniH * ViewH() / warmap::MapHeight);
                 int bx = std::max(0, cameraX * MiniW / warmap::MapWidth), by = std::max(0, cameraY * MiniH / warmap::MapHeight);
                 // (round 371) a Multiverse earth of any size: its mini-map holds it whole, its shape kept
                 if (const warmap::Geography& g = warmap::Geo(); g.generated && g.miniScale > 0)
                 {
-                    bw = std::min(MiniW - 2, int(viewW / g.miniScale));
-                    bh = std::min(MiniH - 2, int(viewH / g.miniScale));
+                    bw = std::min(MiniW - 2, int(ViewW() / g.miniScale));
+                    bh = std::min(MiniH - 2, int(ViewH() / g.miniScale));
                     bx = std::max(0, g.miniX + int(cameraX / g.miniScale));
                     by = std::max(0, g.miniY + int(cameraY / g.miniScale));
                 }
@@ -2967,6 +3176,9 @@ namespace wow
         for (auto& r : research) if (r) r->UpdateTriggers(encountered, IsCivilWar(campaign)); // 0x41A094, on the way to the battle map
         const int s = battleSector;
         const bool hadPost = s >= 1 && s <= warmap::Count() && HasCommandPost(s);   // 0x43A0AD, before 0x43CA40
+        // who held the sector as the battle began: SectorDecided may have changed owner[] during it
+        const int heldBefore = heldSector == s ? heldBy : s >= 1 && s <= warmap::Count() ? owner[size_t(s)] : 2;
+        heldSector = 0;
         debriefing = DebriefingInfo{};
         debriefing.sector = s;
         if (s < 1 || s > warmap::Count()) return;
@@ -3004,7 +3216,7 @@ namespace wow
                     }
             return;
         }
-        const int holder = owner[size_t(s)] == 0 ? 0 : 1;
+        const int holder = heldBefore == 0 ? 0 : 1;
         // units that left the battle map by a reinforcement point go to its sector (*provisional*: each object taken
         // out of its counter into a new one there, arriving as from the battle's sector)
         if (retreated)
@@ -3087,7 +3299,7 @@ namespace wow
             auto absolute = [&](int rel) { return human ? rel : 1 - rel; };
             report.sector = s;
             report.winner = absolute(winner);
-            report.loser = absolute(1 - winner);
+            report.loser = absolute(holder);     // (+0x6C: the side that held it as the battle began; the same as the winner for a defence held, 0x41AED0 then "repelled", 0x13D)
             report.gameOver = EndsCampaign(s, report.winner);   // (MODERN: the homes by the campaign)
             debriefing.fought = true;
             debriefing.civilWar = IsCivilWar(campaign);
@@ -3102,16 +3314,20 @@ namespace wow
             battleDead[0] = battleDead[1] = 0;
             debriefing.killedFacilities = goneFacilities[1];
             RecomputeOwner(s);
-            // 0x43A0D3: the sector had its command building and hasn't now: 0x813D to its holder's objects there
-            // (0x43A101-0x43A13A), each vehicle's factory (0x428F75) cancelling everything (0x460140)
-            if (hadPost && !HasCommandPost(s) && owner[size_t(s)] != 2)
+            // 0x43A0D3: the sector had its command building and hasn't now: 0x813D to the side that held it before
+            // the battle (0x43A101-0x43A13A), each vehicle's factory (0x428F75) cancelling everything (0x460140).
+            // The side that lost its command post is the pre-battle holder, not the owner RecomputeOwner has now set
+            // to the winner, so the filter uses `holder` (captured above) rather than owner[size_t(s)].
+            if (hadPost && !HasCommandPost(s))
                 for (size_t i = 0; i < counters.size(); i++)
                 {
                     const Counter& k = counters[i];
-                    if (k.sector != s || k.Travelling() || k.players != (owner[size_t(s)] == 0)) continue;
+                    if (k.sector != s || k.Travelling() || k.players != (holder == 0)) continue;
                     const std::vector<int> refs = k.refs;
                     for (int ref : refs) CancelAll(ref);
                 }
+            // a factory that survived the battle but is no longer on the side that holds the sector stops building too
+            CancelLostFactories();
             RefreshSector(s);
             battle[size_t(s)] = false;
             if (pendingBattle == s) pendingBattle = 0;
@@ -3123,7 +3339,7 @@ namespace wow
         auto absolute = [&](int rel) { return human ? rel : 1 - rel; };
         report.sector = s;
         report.winner = absolute(winner);
-        report.loser = absolute(1 - winner);
+        report.loser = absolute(holder);     // (+0x6C, the holder before the battle, as above)
         report.gameOver = EndsCampaign(s, report.winner);   // (MODERN: the homes by the campaign)
         debriefing.fought = true;
         debriefing.civilWar = IsCivilWar(campaign);
@@ -3149,8 +3365,29 @@ namespace wow
         if (s < 1 || s > warmap::Count()) return;
         const int now = playersHold ? 0 : 1;
         if (owner[size_t(s)] == now) return;
+        // (who held it as the battle began, for the report FightBattle makes: the first change only)
+        if (heldSector != s) { heldSector = s; heldBy = owner[size_t(s)]; }
         owner[size_t(s)] = now;
         SDL_Log("War map: sector %d decided on the battle map, now %s", s, playersHold ? "the player's" : "the other side's");
+        // the sector has changed hands: the side that no longer holds it stops building here, its queues cancelled
+        // (the objects lost are settled as the map is left, FightBattle, which works the owner out again all the
+        // same). The refs are collected first, since cancelling a queue removes the objects it was working on and
+        // erases them from the factories map, which would invalidate an iterator mid-loop.
+        std::vector<int> lost;
+        for (const auto& [ref, f] : factories)
+        {
+            if (f.queue.entries.empty()) continue;
+            const int at = CounterOf(ref);
+            if (at < 0 || counters[size_t(at)].sector != s) continue;
+            if (counters[size_t(at)].players == (now == 0)) continue;   // the side that now holds it keeps building
+            lost.push_back(ref);
+        }
+        for (int ref : lost)
+        {
+            SDL_Log("War map: sector %d decided, cancelling the queue of factory %d (its side no longer holds it)", s, ref);
+            CancelQueue(ref);
+        }
+        if (!lost.empty()) ShadeSectors();
     }
 
     void WarMap::ReturnFromBattle()
@@ -3340,6 +3577,9 @@ namespace wow
         {
             Counter& k = counters[size_t(i)];
             destroyed.insert(destroyed.end(), k.refs.begin(), k.refs.end());
+            // the objects' factories go with them (as RemoveObject erases them), so a factory left in the map by a
+            // cleared side cannot keep building in the sector it was cleared from
+            for (int ref : k.refs) factories.erase(ref);
             k.sector = 0; k.refs.clear(); k.count = 0;
         }
         selection.erase(std::remove_if(selection.begin(), selection.end(), [&](int i) {
@@ -3846,8 +4086,8 @@ namespace wow
             if (auto t = unitData.find(c.type); t != unitData.end() && t->second.infoPage)
             {
                 popupInfoText = t->second.infoPage;
-                popupInfoX = HudX(c.x + 16 - cameraX);   // the object's point, the middle of its counter
-                popupInfoY = HudY(c.y + 16 - cameraY);
+                popupInfoX = MapToHudX(c.x + 16 - cameraX);   // the object's point, the middle of its counter
+                popupInfoY = MapToHudY(c.y + 16 - cameraY);
                 add(0x808C, 0, 0x2A, 0x478);
             }
         }
@@ -4183,6 +4423,13 @@ namespace wow
             return std::nullopt;
         }
         if (!down && dragging) { dragging = false; return std::nullopt; }
+        // MODERN (the owner): a click on a Resource view's bar shades the whole map by that resource
+        if (down && viewMode == 3 && !panel.frame.Contains(x, y))
+            if (const int kind = ResourceBarAt(x, y); kind >= 0)
+            {
+                if (kind != resourceKind) { resourceKind = kind; ShadeSectors(); }
+                return std::nullopt;
+            }
         const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
         // (round 479) the editor's carried counters set down on the sector under the mouse (nothing where they can't go)
         if (!down && !counterDrag.empty())
@@ -4504,6 +4751,25 @@ namespace wow
     //    rect the first's size moved by kind x 32 - w / 2 - 32 and 8 from the waypoint, depth 6.
     // The facility row's click (0x80A3 -> 0x425E80, the row made again) isn't needed here, the row being worked out
     // as it's drawn. The tool tips are in (TipText).
+    int WarMap::ResourceBarAt(int hx, int hy) const
+    {
+        if (viewMode != 3 || hx < 0 || hy < 0) return -1;
+        const int x = MapX(hx), y = MapY(hy);       // (the bars are on the map)
+        for (int s = 1; s <= warmap::Count(); s++)
+        {
+            const warmap::Point wp = warmap::Waypoint(s);
+            const int wx = int(wp.x) - cameraX, wy = int(wp.y) - cameraY;
+            for (int kind = 0; kind < 3; kind++)
+                if (const IndexedImage* bar = res.GetFrame(0xB9 + kind, 0))
+                {
+                    // as DrawResourceWidgets places it, its whole height (an empty bar can be clicked too)
+                    const int bx = wx + kind * 32 - bar->width / 2 - 32, top = wy - 8 - bar->height;
+                    if (x >= bx && x < bx + bar->width && y >= top && y < wy - 8) return kind;
+                }
+        }
+        return -1;
+    }
+
     void WarMap::DrawResourceWidgets(Canvas& canvas) const
     {
         static constexpr int FacilityTypes[6] = { 47, 48, 49, 108, 109, 110 };
@@ -5412,7 +5678,7 @@ namespace wow
             if (!Own(k.players) || k.count <= 0 || k.sector == 0 || (!k.shown && !k.Travelling())) continue;
             int x = k.x - cameraX, y = k.y - cameraY;
             if (const IndexedImage* f = res.GetFrame(0x77, k.frame)) { x += f->width / 2; y += f->height / 2; }   // (its middle, to click)
-            if (x < 0 || y < 0 || x >= viewW || y >= viewH) continue;
+            if (x < 0 || y < 0 || x >= ViewW() || y >= ViewH()) continue;
             auto u = unitData.find(k.type);
             const std::string type = u == unitData.end() ? std::to_string(k.type) : res.String(u->second.nameText);
             std::snprintf(line, sizeof line, "  %s%s x%d at %d,%d in %d %s%s%s\n", Selected(int(i)) ? "*" : "", type.c_str(), std::max(1, k.count), x, y,

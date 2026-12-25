@@ -3,6 +3,7 @@
 #include "platform/shaders/Walk3DShaders.h"
 #include "core/Bmp.h"
 
+#include <array>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -126,7 +127,8 @@ namespace wow::gpu3d
             ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
             // the first pass's second target: the ground's depth (a shadow leaves it as it was)
             cts[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-            if (p == ShadowPipe) { cts[1].blend_state.enable_color_write_mask = true; cts[1].blend_state.color_write_mask = 0; }
+            // (nor a see-through effect the objects' one)
+            if (p == ShadowPipe || p == ObjHalf) { cts[1].blend_state.enable_color_write_mask = true; cts[1].blend_state.color_write_mask = 0; }
             if (p == ObjHalf)
             {
                 // half over what's there (the see-through effects)
@@ -181,7 +183,7 @@ namespace wow::gpu3d
                 info.depth_stencil_state.write_mask = 0xFF;
             }
             info.target_info.color_target_descriptions = cts;
-            info.target_info.num_color_targets = ObjectPipe(Pipe(p)) ? 1 : 2;
+            info.target_info.num_color_targets = 2;
             info.target_info.depth_stencil_format = SDL_GPUTextureFormat(depthFormat);
             info.target_info.has_depth_stencil_target = true;
             pipes[p] = SDL_CreateGPUGraphicsPipeline(device, &info);
@@ -192,6 +194,14 @@ namespace wow::gpu3d
         SDL_ReleaseGPUShader(device, ofs);
         for (SDL_GPUGraphicsPipeline* p : pipes) if (!p) return Fail("making the pipelines");
         if (!groundSampler) return Fail("making the ground's sampler");
+        {
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            linear = SDL_CreateGPUSampler(device, &si);
+        }
+        if (!linear) return Fail("making the smooth sampler");
         SDL_Log("Walk about GPU: drawing through %s (%s shaders)", SDL_GetGPUDeviceDriver(device), spirv ? "SPIR-V" : "DXIL");
         return true;
     }
@@ -203,6 +213,8 @@ namespace wow::gpu3d
         SDL_WaitForGPUIdle(device);
         for (SDL_GPUGraphicsPipeline*& p : pipes) { if (p) SDL_ReleaseGPUGraphicsPipeline(device, p); p = nullptr; }
         if (composite) SDL_ReleaseGPUGraphicsPipeline(device, composite);
+        if (fxScene) SDL_ReleaseGPUGraphicsPipeline(device, fxScene);
+        if (fxQuad) SDL_ReleaseGPUGraphicsPipeline(device, fxQuad);
         if (nearest) SDL_ReleaseGPUSampler(device, nearest);
         if (linear) SDL_ReleaseGPUSampler(device, linear);
         if (groundSampler) SDL_ReleaseGPUSampler(device, groundSampler);
@@ -211,7 +223,7 @@ namespace wow::gpu3d
             if (s->buffer) SDL_ReleaseGPUBuffer(device, s->buffer);
             *s = {};
         }
-        for (SDL_GPUTexture* t : { colour, depth, ground, canvasTex, shotTex }) if (t) SDL_ReleaseGPUTexture(device, t);
+        for (SDL_GPUTexture* t : { colour, depth, ground, objectDist, fxColour, canvasTex, shotTex }) if (t) SDL_ReleaseGPUTexture(device, t);
         for (SDL_GPUTransferBuffer* t : { upload, download, canvasUpload, shotDownload }) if (t) SDL_ReleaseGPUTransferBuffer(device, t);
         if (window) SDL_ReleaseWindowFromGPUDevice(device, window);
         SDL_DestroyGPUDevice(device);
@@ -282,6 +294,18 @@ namespace wow::gpu3d
         }
         lastPx = px; lastPxAt = at;
         return at;
+    }
+
+    void Painter::Lasting(const uint8_t* px, size_t size)
+    {
+        if (!px || !size || kept[0].bytes.count({ px, size })) return;
+        // (only before anything of the Dynamic layer's: what's at the front stays when that's made again)
+        if (adding == 1 && bytes.size() != staticBytes) return;
+        const uint32_t at = uint32_t(bytes.size() * 4);
+        bytes.resize(bytes.size() + (size + 3) / 4, 0);
+        std::memcpy(&bytes[at / 4], px, size);
+        kept[0].bytes.emplace(std::make_pair(static_cast<const void*>(px), size), at);
+        if (adding == 1) staticBytes = bytes.size();
     }
 
     uint32_t Painter::LevelsOf(const uint32_t* const* lv, int count)
@@ -472,6 +496,7 @@ namespace wow::gpu3d
             adding = 0;
             layerMade[Dynamic] = false;
             for (auto& g : groupVerts[Dynamic]) g.clear();
+            for (auto& g : chunks[Dynamic]) g.clear();
             layerDirty[Dynamic] = true;
         }
         else
@@ -489,6 +514,7 @@ namespace wow::gpu3d
         }
         ForgetLast();
         for (auto& g : groupVerts[layer]) g.clear();
+        for (auto& g : chunks[layer]) g.clear();
         layerKey[layer] = key;
         layerMade[layer] = true;
         layerDirty[layer] = true;
@@ -510,6 +536,7 @@ namespace wow::gpu3d
             out.push_back(MakeVert(v[k], prev ? prev[k] : v[k], mat, bias, ax, ay));
             if (object) SetVertOrder(out.back(), o);
         }
+        Bound(layer, group, 3);
     }
 
     void Painter::Add(Layer layer, Group group, const r3d::Vertex v[3], const r3d::Vertex* prev, const r3d::Indexed& t, double bias, double ax, double ay, const r3d::Order* order)
@@ -525,6 +552,7 @@ namespace wow::gpu3d
             out.push_back(MakeVert(v[k], prev ? prev[k] : v[k], mat, bias, ax, ay));
             if (object) SetVertOrder(out.back(), o);
         }
+        Bound(layer, group, 3);
     }
 
     uint32_t Painter::ShadowMaterial(const r3d::Texture& t)
@@ -554,6 +582,7 @@ namespace wow::gpu3d
         if (mat == UINT32_MAX) return;
         auto& out = groupVerts[layer][Shadows];
         for (int k = 0; k < 3; k++) out.push_back(MakeVert(v[k], prev ? prev[k] : v[k], mat, bias, ax, ay));
+        Bound(layer, Shadows, 3);
     }
 
     void Painter::AddStanding(Layer layer, Group group, double x, double y, double z, double px0, double py0, double pz0,
@@ -580,6 +609,67 @@ namespace wow::gpu3d
         const Vert a = corner(0, 0), b = corner(tex.w, 0), c = corner(tex.w, tex.h), d = corner(0, tex.h);
         auto& out = groupVerts[layer][group];
         out.insert(out.end(), { a, b, c, a, c, d });
+        Bound(layer, group, 6);
+    }
+
+    // --- what's out of view left undrawn ---
+
+    void Painter::Bound(Layer layer, Group group, size_t added)
+    {
+        const auto& verts_ = groupVerts[layer][group];
+        Chunk one{ uint32_t(verts_.size() - added), uint32_t(added), { 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f },
+                   { 1e30f, 1e30f }, { -1e30f, -1e30f } };
+        for (size_t i = verts_.size() - added; i < verts_.size(); i++)
+        {
+            const Vert& v = verts_[i];
+            // (a standing picture's corner: out from its point along the camera's right and up, however it's turned)
+            const float out = std::sqrt(v.extra[0] * v.extra[0] + v.extra[1] * v.extra[1]);
+            for (int k = 0; k < 3; k++)
+            {
+                one.lo[k] = std::min(one.lo[k], std::min(v.pos[k], v.prev[k]) - out);
+                one.hi[k] = std::max(one.hi[k], std::max(v.pos[k], v.prev[k]) + out);
+            }
+            for (int k = 0; k < 2; k++)
+            {
+                one.alo[k] = std::min(one.alo[k], v.extra[2 + k]);
+                one.ahi[k] = std::max(one.ahi[k], v.extra[2 + k]);
+            }
+        }
+        auto& list = chunks[layer][group];
+        if (!list.empty())
+        {
+            Chunk& last = list.back();
+            const bool fits = last.count + one.count <= ChunkMost &&
+                std::max(last.hi[0], one.hi[0]) - std::min(last.lo[0], one.lo[0]) <= ChunkSpan &&
+                std::max(last.hi[1], one.hi[1]) - std::min(last.lo[1], one.lo[1]) <= ChunkSpan;
+            if (fits)
+            {
+                last.count += one.count;
+                for (int k = 0; k < 3; k++) { last.lo[k] = std::min(last.lo[k], one.lo[k]); last.hi[k] = std::max(last.hi[k], one.hi[k]); }
+                for (int k = 0; k < 2; k++) { last.alo[k] = std::min(last.alo[k], one.alo[k]); last.ahi[k] = std::max(last.ahi[k], one.ahi[k]); }
+                return;
+            }
+        }
+        list.push_back(one);
+    }
+
+    bool Painter::Seen(const Chunk& c, const Frustum& f) const
+    {
+        // (past the reach: every point of it, as the vertex shader leaves each out)
+        if (cull)
+        {
+            const double dx = std::max({ c.alo[0] - cullX, 0.0, cullX - c.ahi[0] });
+            const double dy = std::max({ c.alo[1] - cullY, 0.0, cullY - c.ahi[1] });
+            if (dx * dx + dy * dy > (reach + 1) * (reach + 1)) return false;
+        }
+        for (int p = 0; p < 5; p++)
+        {
+            // the box's corner furthest inside this side of the view: out if even that one's outside (a unit to spare)
+            double s = f.d[p];
+            for (int k = 0; k < 3; k++) s += f.n[p][k] * ((f.n[p][k] >= 0 ? c.hi[k] : c.lo[k]) - f.eye[k]);
+            if (s < -1) return false;
+        }
+        return true;
     }
 
     void Painter::SetView(const r3d::Camera& c, double a, double cx, double cy, double r, uint32_t top, uint32_t horizonColour)
@@ -614,7 +704,8 @@ namespace wow::gpu3d
         if (colour) SDL_ReleaseGPUTexture(device, colour);
         if (depth) SDL_ReleaseGPUTexture(device, depth);
         if (ground) SDL_ReleaseGPUTexture(device, ground);
-        colour = depth = ground = nullptr;
+        if (objectDist) SDL_ReleaseGPUTexture(device, objectDist);
+        colour = depth = ground = objectDist = shown = nullptr;
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.width = uint32_t(sw);
@@ -628,10 +719,11 @@ namespace wow::gpu3d
         info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
         info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ground = SDL_CreateGPUTexture(device, &info);
+        objectDist = SDL_CreateGPUTexture(device, &info);
         info.format = SDL_GPUTextureFormat(depthFormat);
         info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         depth = SDL_CreateGPUTexture(device, &info);
-        if (!colour || !depth || !ground) return false;
+        if (!colour || !depth || !ground || !objectDist) return false;
         targetW = sw; targetH = sh;
         return true;
     }
@@ -798,8 +890,22 @@ namespace wow::gpu3d
             }
             SDL_DrawGPUPrimitives(pass, count, 1, first, 0);
         };
+        // the view's sides, as the vertex shader's projection (right.w * x, up.w * y within z; z past Near)
+        Frustum view{};
+        view.eye[0] = cam.x; view.eye[1] = cam.y; view.eye[2] = cam.z;
+        for (int k = 0; k < 3; k++)
+        {
+            view.n[0][k] = f[k];
+            view.n[1][k] = f[k] - r[k] * focal / (sw * 0.5);
+            view.n[2][k] = f[k] + r[k] * focal / (sw * 0.5);
+            view.n[3][k] = f[k] - u[k] * focal / (sh * 0.5);
+            view.n[4][k] = f[k] + u[k] * focal / (sh * 0.5);
+        }
+        view.d[0] = -double(Near);
+        // (WOWENGINE_WALK_NOCULL: all of it drawn, to compare)
+        static const bool drawAll = std::getenv("WOWENGINE_WALK_NOCULL") != nullptr;
         // each pass's draws: step 1's runs of that pass in order, or the layers' groups of it
-        size_t triangles = 0;
+        size_t triangles = 0, calls = 0;
         auto drawPass = [&](bool objects) {
             if (immediate)
             {
@@ -819,9 +925,23 @@ namespace wow::gpu3d
                 for (int l = 0; l < LayerCount; l++)
                 {
                     if (!layerMade[l]) continue;
-                    const uint32_t first = groupStart[l][g], count = groupStart[l][g + 1] - first;
-                    draw(layerBuf[l].buffer, g == HalfGroup ? ObjHalf : g == Shadows ? ShadowPipe : objectGroup ? ObjOpaque : Opaque, first, count);
-                    triangles += count / 3;
+                    const Pipe pipe = g == HalfGroup ? ObjHalf : g == Shadows ? ShadowPipe : objectGroup ? ObjOpaque : Opaque;
+                    // the runs in view, those next to each other drawn together
+                    uint32_t first = 0, count = 0;
+                    auto flush = [&] {
+                        if (count == 0) return;
+                        draw(layerBuf[l].buffer, pipe, groupStart[l][g] + first, count);
+                        triangles += count / 3;
+                        calls++;
+                        count = 0;
+                    };
+                    for (const Chunk& c : chunks[l][g])
+                    {
+                        if (!drawAll && !Seen(c, view)) { flush(); continue; }
+                        if (count == 0) first = c.first;
+                        count += c.count;
+                    }
+                    flush();
                 }
             }
         };
@@ -829,12 +949,17 @@ namespace wow::gpu3d
         SDL_EndGPURenderPass(pass);
         // the second pass: the objects, over the ground's depth, each over another by the battle's order (their
         // order values the depth, from 0 again)
-        SDL_GPUColorTargetInfo ct{};
-        ct.texture = colour;
-        ct.load_op = SDL_GPU_LOADOP_LOAD;
-        ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUColorTargetInfo objects[2]{};
+        objects[0].texture = colour;
+        objects[0].load_op = SDL_GPU_LOADOP_LOAD;
+        objects[0].store_op = SDL_GPU_STOREOP_STORE;
+        objects[1].texture = objectDist;
+        objects[1].clear_color = { 0, 0, 0, 0 };
+        objects[1].load_op = SDL_GPU_LOADOP_CLEAR;
+        objects[1].store_op = SDL_GPU_STOREOP_STORE;
+        objects[1].cycle = true;
         dt.cycle = false;
-        pass = SDL_BeginGPURenderPass(frame, &ct, 1, &dt);
+        pass = SDL_BeginGPURenderPass(frame, objects, 2, &dt);
         SDL_BindGPUFragmentStorageBuffers(pass, 0, stores, 5);
         SDL_GPUTextureSamplerBinding groundBind{ ground, groundSampler };
         SDL_BindGPUFragmentSamplers(pass, 0, &groundBind, 1);
@@ -842,15 +967,222 @@ namespace wow::gpu3d
         boundBuffer = nullptr;
         drawPass(true);
         SDL_EndGPURenderPass(pass);
+        shown = colour;
+        shownSuper = super;
+        if (!fx.Empty() && !FxDraw()) fxBroken = true;
+        fx = {};
         sceneDrawn = true;
-        if (Timing()) SDL_Log("Walk about GPU: %zu triangles, the commands %.1f ms (the scene made in %.1f ms)", triangles,
-                              (SDL_GetTicksNS() - t0) / 1e6, immediate && begun ? (t0 - begun) / 1e6 : 0.0);
+        if (Timing()) SDL_Log("Walk about GPU: %zu triangles in %zu draws, the commands %.1f ms (the scene made in %.1f ms)", triangles,
+                              calls, (SDL_GetTicksNS() - t0) / 1e6, immediate && begun ? (t0 - begun) / 1e6 : 0.0);
+        return true;
+    }
+
+    // --- the effects ([Modern] "3D effects", shaders/Fx3D.hlsl) ---
+
+    namespace
+    {
+        // (as Fx3D.hlsl's) SDL_GPU binds 4 KB of a uniform block at most: what's past it reads as nothing, so the
+        // shapes go FxBatch a draw, and the lights and hot air are no more than fit one block
+        constexpr int FxLights = 48, FxHazes = 32, FxBatch = 63, FxItems = 1024;
+        constexpr size_t FxBlock = 4096;
+    }
+
+    bool Painter::FxInit()
+    {
+        if (fxScene && fxQuad) return true;
+        if (fxBroken) return false;
+        using namespace shaders;
+        const bool spirv = (SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_SPIRV) != 0;
+        auto shader = [&](const unsigned char* sp, size_t spSize, const unsigned char* dx, size_t dxSize, bool vertex,
+                          uint32_t samplers, uint32_t uniforms) -> SDL_GPUShader* {
+            SDL_GPUShaderCreateInfo info{};
+            info.code = spirv ? sp : dx;
+            info.code_size = spirv ? spSize : dxSize;
+            info.entrypoint = vertex ? "VsMain" : "PsMain";
+            info.format = spirv ? SDL_GPU_SHADERFORMAT_SPIRV : SDL_GPU_SHADERFORMAT_DXIL;
+            info.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
+            info.num_samplers = samplers;
+            info.num_uniform_buffers = uniforms;
+            return SDL_CreateGPUShader(device, &info);
+        };
+#define FX_SHADER(name, vertex, samplers, uniforms) shader(name##Spirv, sizeof name##Spirv, name##Dxil, sizeof name##Dxil, vertex, samplers, uniforms)
+        SDL_GPUShader* sv = FX_SHADER(FxSceneVertex, true, 0, 0);
+        SDL_GPUShader* sf = FX_SHADER(FxSceneFragment, false, 3, 1);
+        SDL_GPUShader* qv = FX_SHADER(FxQuadVertex, true, 0, 1);
+        SDL_GPUShader* qf = FX_SHADER(FxQuadFragment, false, 2, 1);
+#undef FX_SHADER
+        auto pipeline = [&](SDL_GPUShader* vs, SDL_GPUShader* fs, bool blend) -> SDL_GPUGraphicsPipeline* {
+            if (!vs || !fs) return nullptr;
+            SDL_GPUColorTargetDescription ct{};
+            ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            if (blend)
+            {
+                // premultiplied: the light added, what's under covered by the alpha
+                ct.blend_state.enable_blend = true;
+                ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+                ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+                ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            }
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader = vs;
+            info.fragment_shader = fs;
+            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            info.target_info.color_target_descriptions = &ct;
+            info.target_info.num_color_targets = 1;
+            return SDL_CreateGPUGraphicsPipeline(device, &info);
+        };
+        fxScene = pipeline(sv, sf, false);
+        fxQuad = pipeline(qv, qf, true);
+        for (SDL_GPUShader* s : { sv, sf, qv, qf }) if (s) SDL_ReleaseGPUShader(device, s);
+        if (fxScene && fxQuad) return true;
+        SDL_Log("Walk about GPU: the effects couldn't be made (%s); drawn without them", SDL_GetError());
+        return false;
+    }
+
+    bool Painter::FxDraw()
+    {
+        if (fxBroken || !FxInit()) return false;
+        if (!fxColour || fxW != w || fxH != h)
+        {
+            if (fxColour) SDL_ReleaseGPUTexture(device, fxColour);
+            SDL_GPUTextureCreateInfo info{};
+            info.type = SDL_GPU_TEXTURETYPE_2D;
+            info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            info.width = uint32_t(w);
+            info.height = uint32_t(h);
+            info.layer_count_or_depth = 1;
+            info.num_levels = 1;
+            fxColour = SDL_CreateGPUTexture(device, &info);
+            fxW = w; fxH = h;
+            if (!fxColour) return false;
+        }
+
+        // the camera in the picture's own pixels, and a point of the world put there
+        double r[3], u[3], f[3];
+        cam.Axes(r, u, f);
+        const double focal = w * 0.5 / std::tan(cam.fov * Pi / 180.0 * 0.5);
+        const float frameData[16] = {
+            float(cam.x), float(cam.y), float(cam.z), float(std::fmod(fx.time, 600.0)),
+            float(r[0]), float(r[1]), float(r[2]), float(focal),
+            float(u[0]), float(u[1]), float(u[2]), float(w),
+            float(f[0]), float(f[1]), float(f[2]), float(h),
+        };
+        auto view = [&](const float* p, double out[3]) {
+            const double d[3] = { p[0] - cam.x, p[1] - cam.y, p[2] - cam.z };
+            out[0] = d[0] * r[0] + d[1] * r[1] + d[2] * r[2];
+            out[1] = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+            out[2] = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+        };
+        // a line on the screen (x, y, distance, radius at each end), cut at the near plane; false if none of it shows
+        auto line = [&](const float* a, const float* b, float ra, float rb, float margin, float* out) {
+            double va[3], vb[3];
+            view(a, va); view(b, vb);
+            const double near = Near;
+            if (va[2] < near && vb[2] < near) return false;
+            auto cut = [&](double* behind, const double* ahead) {
+                const double t = (near - behind[2]) / (ahead[2] - behind[2]);
+                for (int k = 0; k < 3; k++) behind[k] += (ahead[k] - behind[k]) * t;
+            };
+            if (va[2] < near) cut(va, vb);
+            if (vb[2] < near) cut(vb, va);
+            const double* v[2] = { va, vb };
+            const float radius[2] = { ra, rb };
+            for (int k = 0; k < 2; k++)
+            {
+                out[k * 4] = float(w * 0.5 + focal * v[k][0] / v[k][2]);
+                out[k * 4 + 1] = float(h * 0.5 - focal * v[k][1] / v[k][2]);
+                out[k * 4 + 2] = float(v[k][2]);
+                out[k * 4 + 3] = float(std::min(focal * radius[k] / v[k][2], double(h) * 0.6));
+            }
+            const float reachOut = std::max(out[3], out[7]) * margin + 4;
+            return std::max(out[0], out[4]) > -reachOut && std::min(out[0], out[4]) < w + reachOut &&
+                   std::max(out[1], out[5]) > -reachOut && std::min(out[1], out[5]) < h + reachOut;
+        };
+
+        struct SceneData { float frame[16]; float counts[4]; float lights[FxLights * 12]; float haze[FxHazes * 12]; };
+        struct QuadData { float frame[16]; float items[FxBatch * 16]; };
+        static_assert(sizeof(SceneData) <= FxBlock && sizeof(QuadData) <= FxBlock);
+        auto scene = std::make_unique<SceneData>();
+        std::vector<std::array<float, 16>> shapes;
+        auto quads = std::make_unique<QuadData>();
+        std::memset(scene.get(), 0, sizeof(SceneData));
+        std::memcpy(scene->frame, frameData, sizeof frameData);
+        std::memcpy(quads->frame, frameData, sizeof frameData);
+        int lightCount = 0, hazeCount = 0, itemCount = 0;
+        for (const FxLight& l : fx.lights)
+        {
+            if (lightCount >= FxLights) break;
+            double va[3], vb[3];
+            view(l.a, va); view(l.b, vb);
+            if (va[2] < -l.reach && vb[2] < -l.reach) continue;       // (all behind)
+            const float row[12] = { l.a[0], l.a[1], l.a[2], l.reach, l.b[0], l.b[1], l.b[2], l.strength, l.rgb[0], l.rgb[1], l.rgb[2], 0 };
+            std::memcpy(&scene->lights[lightCount++ * 12], row, sizeof row);
+        }
+        for (const FxHaze& z : fx.haze)
+        {
+            if (hazeCount >= FxHazes) break;
+            float row[12] = {};
+            if (!line(z.a, z.b, z.radius, z.radius, 2.0f, row)) continue;
+            row[8] = z.strength; row[9] = z.age; row[10] = z.seed;
+            std::memcpy(&scene->haze[hazeCount++ * 12], row, sizeof row);
+        }
+        scene->counts[0] = float(lightCount);
+        scene->counts[1] = float(hazeCount);
+        for (const Fx& e : fx.items)
+        {
+            if (itemCount >= FxItems) break;
+            float row[16] = {};
+            if (!line(e.a, e.b, e.ra, e.rb, 3.5f, row)) continue;
+            const float len = std::sqrt((e.b[0] - e.a[0]) * (e.b[0] - e.a[0]) + (e.b[1] - e.a[1]) * (e.b[1] - e.a[1]) + (e.b[2] - e.a[2]) * (e.b[2] - e.a[2]));
+            const float rest[8] = { e.rgb[0], e.rgb[1], e.rgb[2], e.strength, float(e.kind), e.age, e.seed, len };
+            std::memcpy(row + 8, rest, sizeof rest);
+            std::array<float, 16> shape;
+            std::memcpy(shape.data(), row, sizeof row);
+            shapes.push_back(shape);
+            itemCount++;
+        }
+
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = fxColour;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(frame, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, fxScene);
+        const SDL_GPUTextureSamplerBinding sceneBinds[3] = { { colour, linear }, { ground, groundSampler }, { objectDist, groundSampler } };
+        SDL_BindGPUFragmentSamplers(pass, 0, sceneBinds, 3);
+        SDL_PushGPUFragmentUniformData(frame, 0, scene.get(), sizeof(SceneData));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        if (itemCount > 0)
+        {
+            SDL_BindGPUGraphicsPipeline(pass, fxQuad);
+            SDL_BindGPUFragmentSamplers(pass, 0, sceneBinds + 1, 2);
+            for (int from = 0; from < itemCount; from += FxBatch)     // (in their order, so the blending's kept)
+            {
+                const int n = std::min(FxBatch, itemCount - from);
+                std::memcpy(quads->items, shapes[size_t(from)].data(), size_t(n) * 16 * sizeof(float));
+                SDL_PushGPUVertexUniformData(frame, 0, quads.get(), sizeof(QuadData));
+                SDL_PushGPUFragmentUniformData(frame, 0, quads.get(), sizeof(QuadData));
+                SDL_DrawGPUPrimitives(pass, 6, uint32_t(n), 0, 0);
+            }
+        }
+        SDL_EndGPURenderPass(pass);
+        shown = fxColour;
+        shownSuper = 1;
         return true;
     }
 
     bool Painter::ReadBack(uint32_t* out)
     {
         if (!frame || !sceneDrawn) return false;
+        // (the effects' picture is already the asked size)
+        const int super = shownSuper, sw = w * super, sh = h * super;
         const size_t need = size_t(sw) * size_t(sh) * 4;
         if (downloadSize < need)
         {
@@ -865,7 +1197,7 @@ namespace wow::gpu3d
         const uint64_t t0 = SDL_GetTicksNS();
         SDL_GPUCopyPass* back = SDL_BeginGPUCopyPass(frame);
         SDL_GPUTextureRegion region{};
-        region.texture = colour;
+        region.texture = shown;
         region.w = uint32_t(sw); region.h = uint32_t(sh); region.d = 1;
         SDL_GPUTextureTransferInfo dst{};
         dst.transfer_buffer = download;
@@ -913,6 +1245,7 @@ namespace wow::gpu3d
         if (!SDL_ClaimWindowForGPUDevice(device, win)) { SDL_Log("Walk about GPU: the window couldn't be given to the GPU (%s)", SDL_GetError()); return false; }
         window = win;
         SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        SDL_SetGPUAllowedFramesInFlight(device, 3);     // (one more queued: a frame made slowly is covered by those waiting)
 
         using namespace shaders;
         const SDL_GPUShaderFormat have = SDL_GetGPUShaderFormats(device);
@@ -952,9 +1285,7 @@ namespace wow::gpu3d
         si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
         si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
         nearest = SDL_CreateGPUSampler(device, &si);
-        si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
-        linear = SDL_CreateGPUSampler(device, &si);
-        if (!composite || !nearest || !linear)
+        if (!composite || !nearest)
         {
             SDL_Log("Walk about GPU: the window's drawing couldn't be made (%s)", SDL_GetError());
             SDL_ReleaseWindowFromGPUDevice(device, window);
@@ -1038,7 +1369,7 @@ namespace wow::gpu3d
         // the canvas sharp when it goes into the window a whole number of times, smoothed when not (as Video's)
         const bool whole = (ow == uint32_t(cw) && oh == uint32_t(ch)) ||
             (ow >= uint32_t(cw) && oh >= uint32_t(ch) && ow % uint32_t(cw) == 0 && oh % uint32_t(ch) == 0 && ow / uint32_t(cw) == oh / uint32_t(ch));
-        SDL_GPUTextureSamplerBinding binds[2] = { { canvasTex, whole ? nearest : linear }, { sceneDrawn ? colour : canvasTex, linear } };
+        SDL_GPUTextureSamplerBinding binds[2] = { { canvasTex, whole ? nearest : linear }, { sceneDrawn ? shown : canvasTex, linear } };
         SDL_BindGPUFragmentSamplers(pass, 0, binds, 2);
         struct { float w, h; uint32_t hasScene, key; } show{ float(cw), float(ch), sceneDrawn ? 1u : 0u, Key };
         SDL_PushGPUFragmentUniformData(cmd, 0, &show, sizeof show);
@@ -1080,7 +1411,7 @@ namespace wow::gpu3d
             ct.store_op = SDL_GPU_STOREOP_STORE;
             SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
             SDL_BindGPUGraphicsPipeline(pass, composite);
-            SDL_GPUTextureSamplerBinding binds[2] = { { canvasTex, whole ? nearest : linear }, { colour, linear } };
+            SDL_GPUTextureSamplerBinding binds[2] = { { canvasTex, whole ? nearest : linear }, { shown, linear } };
             SDL_BindGPUFragmentSamplers(pass, 0, binds, 2);
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);

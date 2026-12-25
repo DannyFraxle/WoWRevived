@@ -1,5 +1,6 @@
 // Drawing into the frame buffer: sprites and text through their shade tables, at a brightness level.
 #pragma once
+#include "core/SharpMask.h"
 #include "frontend/Resources.h"
 
 #include <cstdint>
@@ -27,6 +28,9 @@ namespace wow
     // (round 592) a line cut to the width with "..." at its end (as it was if it fits)
     std::string FitLine(const Font& font, std::string text, int width);
 
+    // ([Modern] "Dedithering") the screen's icons and letters, noted so it leaves them (core/SharpMask.h)
+    inline SharpMask sharpMask;
+
     class Canvas
     {
     public:
@@ -52,6 +56,8 @@ namespace wow
 
         // Draws a frame of a graphics entry with its top-left corner at x, y (less the entry's hotspot).
         void DrawSprite(int gtype, int frame, int x, int y, int level = 0, Blend blend = Blend::Opaque);
+        // MODERN: the same mixed with what's there by alpha (0 nothing, 256 solid), for a fade
+        void DrawSpriteAlpha(int gtype, int frame, int x, int y, int alpha);
         void DrawImage(const IndexedImage& image, const uint32_t* colours, int x, int y, Blend blend = Blend::Opaque);
         // Draws only rows [firstRow, firstRow + rows) of a frame, its first row drawn at y (a sprite whose source
         // rect was cropped, 0x40EDF0: the war map's resource bars)

@@ -74,6 +74,7 @@ namespace wow
     void WarMap::OpenBuildWindow(int ref)
     {
         if (factories.find(ref) == factories.end()) return;
+        if (!CanProduce(ref)) return;   // a constructor gone or its sector lost has no Build List to open
         buildWindow = BuildWindowState{ ref };
     }
 

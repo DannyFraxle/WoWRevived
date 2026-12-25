@@ -84,7 +84,7 @@ namespace wow
         }
         if (e.count % 15 == 0)
             if (auto t = setup.units->find(e.type); t != setup.units->end())
-                cascades.push_back({ t->second.field98, int(e.x), int(e.y), int(e.lift), e.group, e.attacker, e.type });
+                cascades.push_back({ t->second.field98, int(e.x), int(e.y), int(e.lift), e.group, e.attacker, e.type, e.gun });
         return false;
     }
 
@@ -122,6 +122,7 @@ namespace wow
         // the next to move
         e.born = ticks;
         e.serial = ++effectSerial;
+        e.gun = lookGun;
         int index = -1;
         for (size_t i = 0; i < effects.size(); i++)
             if (!effects[i].alive) { index = int(i); break; }
@@ -209,7 +210,7 @@ namespace wow
             if (e.type >= 0x253 && e.type <= 0x255 && e.age++ == 11)
             {
                 const int dy = random::Random(8), dx = random::Random(8);
-                cascades.push_back({ e.type - 1, int(float(dx) + e.x - 4.0f), int(float(dy) + e.y - 4.0f), int(e.lift), e.group, e.attacker, e.weapon });
+                cascades.push_back({ e.type - 1, int(float(dx) + e.x - 4.0f), int(float(dy) + e.y - 4.0f), int(e.lift), e.group, e.attacker, e.weapon, e.gun });
             }
             if (gone)
             {
@@ -238,10 +239,20 @@ namespace wow
         // the shells' landings, made once the list is walked (they add effects)
         std::vector<Landing> now;
         now.swap(landings);
-        for (const Landing& l : now) ImpactAt(l.size, l.x, l.y, l.z, l.group, l.attacker, l.weapon);
+        for (const Landing& l : now)
+        {
+            lookGun = l.gun;
+            ImpactAt(l.size, l.x, l.y, l.z, l.group, l.attacker, l.weapon);
+        }
+        lookGun = 0;
         std::vector<Cascade> next;
         next.swap(cascades);
-        for (const Cascade& c : next) Explode(c.type, c.x, c.y, c.z, c.firer, c.attacker, c.weapon);
+        for (const Cascade& c : next)
+        {
+            lookGun = c.gun;
+            Explode(c.type, c.x, c.y, c.z, c.firer, c.attacker, c.weapon);
+        }
+        lookGun = 0;
     }
 
     // 0x47F050, with "Show Smoke & particles" on and a list: for each entry (its type's emitter, record 29: +4 the
@@ -280,7 +291,9 @@ namespace wow
                 float vx = 0, vy = 0;
                 Polar(dir, across, vx, vy);
                 const Effect& e = effects[index];
+                lookGun = effects[index].gun;
                 SpawnEffect(m.a, e.x, e.y, e.lift, vx, vy, vz, m.f[2]);
+                lookGun = 0;
             }
             Effect& e = effects[index];
             e.emitted[i]++;

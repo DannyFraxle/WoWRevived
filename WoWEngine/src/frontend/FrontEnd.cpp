@@ -75,6 +75,7 @@ namespace wow
         constexpr int CmdWarMapMenu = 0x80B5;     // the war map's Escape menu
         constexpr int CmdSoundControl = 0x3ED;
         constexpr int CmdDisplaySettings = 0x3EF;
+        constexpr int CmdView3D = 0x90C9;                                // Display Settings' 3D view menu
         constexpr int CmdCriticalEvents = 0x8117;
         constexpr int CmdModernOptions = 0x9001;  // the engine's own menu (no such command in the game)
         constexpr int CmdModernGameplay = 0x9004; // the engine's own: Modern Options' rules of play (update 246)
@@ -109,13 +110,15 @@ namespace wow
 
         constexpr const char* SoundSection = "Sound\\Volume";
 
-        // The screen modes Display Settings offers: WoWRevived's list (WoWLauncher's supportedResolutions), which
-        // goes up to 1920 x 1080 because the extended war map background is only that big. Bigger displays get the
-        // picture scaled up. (The original's own table at 0x4B8CA0 is 512 x 384 to 1280 x 1024.)
+        // The screen modes Display Settings offers: WoWRevived's list (WoWLauncher's supportedResolutions), up to
+        // 1920 x 1080, the size its extended artwork goes to, and MODERN the larger ones after it (offered when the
+        // display has room): on those the 1920 x 1080 backgrounds sit in the middle and the war map is zoomed to
+        // fill the view. (The original's own table at 0x4B8CA0 is 512 x 384 to 1280 x 1024.)
         struct Mode { int w, h; };
         constexpr Mode Modes[] = {
             { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 }, { 1280, 768 }, { 1280, 800 }, { 1280, 1024 },
             { 1360, 768 }, { 1366, 768 }, { 1600, 900 }, { 1600, 1024 }, { 1680, 1050 }, { 1920, 1080 },
+            { 1920, 1200 }, { 2560, 1440 }, { 2560, 1600 }, { 3840, 2160 },
         };
 
         // The critical event options, in menu order: TEXT.ojd string, [Event] setting, default (0x41E160...)
@@ -174,6 +177,8 @@ namespace wow
         for (int t = 0; t < 6; t++) types[t] = ini.GetFloat(SoundSection, Types[t], 1.0f);
         float master = ini.GetFloat(SoundSection, "Master", 1.0f);
         sound.SetVolumes(master, types);
+        // MODERN: the units' voices under their own setting, half by default (they come through loud beside the rest)
+        sound.SetUnitSpeechVolume(std::clamp(ini.GetFloat(SoundSection, "Unit Speech", 0.5f), 0.0f, 1.0f));
         sound.SetMinimumAudible(ini.GetFloat("Sound", "Minimum Audible Volume", 0.05f));   // 0x4646C0
         sound.SetSearchLibrariesFirst(ini.GetBool("Sound", "Search Libraries First", false));   // 0x465EB0 (update 247)
         sound.SetDebugText(ini.GetBool("Debug", "Dave", false));                          // the developers' flag (docs/ODDITIES.md)
@@ -764,8 +769,8 @@ namespace wow
         // MODERN FIX: every slider's value is saved (Master as it moves, Ambient and Speech as the menu closes, in
         // Show). The game's sliders change the volumes for the session and never write the settings (0x4059A0
         // applies them; nothing calls the settings' save), so they are back at the next start.
-        auto volume = [&](int textId, const char* name, float* pending) {
-            int tenths = int(std::lround(std::clamp(ini.GetFloat(SoundSection, name, 1.0f), 0.0f, 1.0f) * 10));
+        auto volume = [&](int textId, const char* name, float* pending, float fallback = 1.0f) {
+            int tenths = int(std::lround(std::clamp(ini.GetFloat(SoundSection, name, fallback), 0.0f, 1.0f) * 10));
             std::string text = res.String(textId);
             m->AddSlider(tenths, 10, [text](int v) { return Format(text, "%s - %d%%", v * 10); },
                 [this, name, pending](Button& b) {
@@ -779,6 +784,7 @@ namespace wow
         volume(enginetext::CdMusicVolume, "CD Music", nullptr);    // MODERN (update 268): at once, as Master
         volume(0x43F, "Ambient", &pendingAmbient);
         volume(0x440, "Speech", &pendingSpeech);
+        volume(enginetext::SnUnitSpeech, "Unit Speech", nullptr, 0.5f);   // MODERN: the units' voices, at once
         // MODERN FIX: the in-game music check box acts at once. Off, the track stops; either way the music step of
         // the map behind the menu is brought forward, so the war map's ambient sound, or a track, starts within a
         // tick. The game only saves the setting: its music steps read it when they next come round (the war map's
@@ -796,6 +802,129 @@ namespace wow
                 [this](Button& b) { ini.SetBool("WoW Engine", "Music plays on past the menus", b.value != 0); }, enginetext::SnMusicOnTip);
         m->AddBottomButton(previous, previous == CmdMainMenu ? 0x530 : 0x40F);
         m->FocusLast();                               // 0x42EBE0 on the bottom button
+        return m;
+    }
+
+    // MODERN (the owner: "can all the 3d option be in thier own menu"): Display Settings' 3D rows on a menu of
+    // their own, laid out as its boxes are
+    std::unique_ptr<Screen> FrontEnd::View3DMenu(int previous)
+    {
+        auto m = MenuOver(CmdView3D, previous, 1);
+        m->AddHeadingText(res.String(enginetext::V3Menu));
+
+        // (V034-PLAN.md 4.3, the owner: "add a '3D Battleview' tickbox in the options") [Modern] "3D Battleview"
+        m->AddCheck(enginetext::Bv3DRow, ini.GetBool("Modern", "3D Battleview", false),
+            [this](Button& b) { ini.SetBool("Modern", "3D Battleview", b.value != 0); }, enginetext::Bv3DTip);
+        m->WidenLast();
+        // (the owner: "add option for Anisotropic filtering after the 3d battle option") [Modern] "3D anisotropic
+        // filtering": off, 2, 4, 8 or 16 samples (the slider's 0-4), taken at once
+        {
+            const std::string aniso = res.String(enginetext::AfRow);
+            int level = 0;
+            for (int v = ini.GetInt("Modern", "3D anisotropic filtering", 0); v >= 2 && level < 4; v >>= 1) level++;
+            m->AddSlider(level, 4,
+                [this, aniso](int v) { return enginetext::FillText(aniso, v == 0 ? res.String(enginetext::DsOff) : std::to_string(1 << v) + "x"); },
+                [this](Button& b) {
+                    const int samples = b.value == 0 ? 0 : 1 << b.value;
+                    ini.SetInt("Modern", "3D anisotropic filtering", samples);
+                    gpu3d::anisotropy = std::max(1, samples);
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::AfTip));
+        }
+        // (the owner: "can the 3d map view match the camera perspective as the 2d view") [Modern] "3D lens": the 3D view
+        // from above's lens, the battle's own flat look first, then wider; taken at once, by a battle open behind the menu too
+        {
+            static const int Lenses[5] = { 8, 20, 35, 50, 70 };
+            const int now = ini.GetInt("Modern", "3D lens", 8);
+            int at = 0;
+            for (int k = 0; k < 5; k++) if (std::abs(Lenses[k] - now) < std::abs(Lenses[at] - now)) at = k;
+            const std::string lens = res.String(enginetext::LnRow);
+            m->AddSlider(at, 4,
+                [this, lens](int v) { return enginetext::FillText(lens, v == 0 ? res.String(enginetext::LnMatch) : std::to_string(Lenses[v]) + "°"); },
+                [this](Button& b) {
+                    const int deg = Lenses[std::clamp(b.value, 0, 4)];
+                    ini.SetInt("Modern", "3D lens", deg);
+                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetLens3D(deg);
+                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetLens3D(deg);
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::LnTip));
+        }
+        // [Modern] "3D effects": the 3D view's pixel shader effects, off, over the original's pictures or in their
+        // place; taken at once, by a battle open behind the menu too
+        {
+            const std::string fx = res.String(enginetext::FxRow);
+            m->AddSlider(std::clamp(ini.GetInt("Modern", "3D effects", 0), 0, 2), 2,
+                [this, fx](int v) { return enginetext::FillText(fx, res.String(v == 1 ? enginetext::FxOver : v == 2 ? enginetext::FxInPlace : enginetext::FxOff)); },
+                [this](Button& b) {
+                    const int mode = std::clamp(b.value, 0, 2);
+                    ini.SetInt("Modern", "3D effects", mode);
+                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetEffects3D(mode);
+                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetEffects3D(mode);
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::FxTip));
+        }
+        // (the owner: "tesselate the objects and units slightly") [Modern] "3D smoothing": off, slight or more, taken
+        // at once, by a battle open behind the menu too
+        {
+            const std::string smooth = res.String(enginetext::SmRow);
+            m->AddSlider(std::clamp(ini.GetInt("Modern", "3D smoothing", 0), 0, 2), 2,
+                [this, smooth](int v) { return enginetext::FillText(smooth, res.String(v == 1 ? enginetext::SmLow : v == 2 ? enginetext::SmHigh : enginetext::SmOff)); },
+                [this](Button& b) {
+                    const int mode = std::clamp(b.value, 0, 2);
+                    ini.SetInt("Modern", "3D smoothing", mode);
+                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetSmooth3D(mode);
+                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetSmooth3D(mode);
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::SmTip));
+        }
+        // (the owner: "can the tessellation angle be chosen from a range") [Modern] "3D smoothing angle", taken at once
+        {
+            static constexpr const char* Angles[] = { "35.3", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "89.9" };
+            static constexpr int Most = 11;
+            static_assert(int(std::size(Angles)) == Most + 1);
+            const float now = ini.GetFloat("Modern", "3D smoothing angle", 35.3f);
+            int at = 0;
+            for (int k = 0; k <= Most; k++) if (std::abs(std::stof(Angles[k]) - now) < std::abs(std::stof(Angles[at]) - now)) at = k;
+            const std::string angle = res.String(enginetext::SaRow);
+            m->AddSlider(at, Most,
+                [this, angle](int v) { return enginetext::FillText(angle, std::string(Angles[std::clamp(v, 0, Most)]) + "°"); },
+                [this](Button& b) {
+                    const char* degrees = Angles[std::clamp(b.value, 0, Most)];
+                    ini.SetString("Modern", "3D smoothing angle", degrees);
+                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetSmoothAngle3D(std::stof(degrees));
+                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetSmoothAngle3D(std::stof(degrees));
+                });
+            m->WidenLast();
+            m->SetLastTip(res.String(enginetext::SaTip));
+        }
+        // (the owner: "can the middle mouse rotation be optional with a menu item toggle after the 3d settings")
+        // [Modern] "3D middle mouse rotation": taken at once, by a battle open behind the menu too
+        m->AddCheck(enginetext::MmRow, ini.GetBool("Modern", "3D middle mouse rotation", true),
+            [this](Button& b) {
+                ini.SetBool("Modern", "3D middle mouse rotation", b.value != 0);
+                if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetMiddleTurn3D(b.value != 0);
+                if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetMiddleTurn3D(b.value != 0);
+            }, enginetext::MmTip);
+        m->WidenLast();
+        const std::string watch = res.String(enginetext::DsWatch3D);
+        m->AddSlider(std::clamp(ini.GetInt("Modern", "Watch in 3D", 0), 0, 3), 3,
+            [this, watch](int v) { return enginetext::FillText(watch, res.String(enginetext::DsWatchNever + v)); },
+            [this](Button& b) { ini.SetInt("Modern", "Watch in 3D", b.value); });
+        m->WidenLast();
+        m->SetLastTip(res.String(enginetext::DsWatchTip));
+        // (round 587, V034-PLAN.md 4.6) [Modern] "Ride cameras": RideCameras.ini's camera for each unit type ridden
+        const std::string cams = res.String(enginetext::RcRow);
+        m->AddSlider(ini.GetBool("Modern", "Ride cameras", true) ? 1 : 0, 1,
+            [this, cams](int v) { return enginetext::FillText(cams, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
+            [this](Button& b) { ini.SetBool("Modern", "Ride cameras", b.value != 0); });
+        m->WidenLast();
+        m->SetLastTip(res.String(enginetext::RcTip));
+        m->AddBottomButton(previous, 0x40F);
+        m->FocusLast();
         return m;
     }
 
@@ -850,63 +979,30 @@ namespace wow
         std::string scrollText = res.String(0x451);
         m->AddSlider(scroll, 10, [scrollText](int v) { return Format(scrollText, "%s: %d", v); },
             [this](Button& b) { ini.SetInt("Screen", "Scroll Speed", b.value * 10 + 10); });
-        // (V034-PLAN.md 4.3, the owner: "add a '3D Battleview' tickbox in the options") [Modern] "3D Battleview"
-        m->AddCheck(enginetext::Bv3DRow, ini.GetBool("Modern", "3D Battleview", false),
-            [this](Button& b) { ini.SetBool("Modern", "3D Battleview", b.value != 0); }, enginetext::Bv3DTip);
-        m->WidenLast();
-        // (the owner: "add option for Anisotropic filtering after the 3d battle option") [Modern] "3D anisotropic
-        // filtering": off, 2, 4, 8 or 16 samples (the slider's 0-4), taken at once
+        // (the owner: the 3D options "in their own menu as its getting too cluttered") View3DMenu's button
+        m->AddButtonText(CmdView3D, res.String(enginetext::V3Menu));
+        m->SetLastPlate(0x38, 0x39);
+        // [Modern] "ScaleFX": what the game draws bigger than standard upscaled by ScaleFX (frontend/PanelLayer.h), at once
         {
-            const std::string aniso = res.String(enginetext::AfRow);
-            int level = 0;
-            for (int v = ini.GetInt("Modern", "3D anisotropic filtering", 0); v >= 2 && level < 4; v >>= 1) level++;
-            m->AddSlider(level, 4,
-                [this, aniso](int v) { return enginetext::FillText(aniso, v == 0 ? res.String(enginetext::DsOff) : std::to_string(1 << v) + "x"); },
-                [this](Button& b) {
-                    const int samples = b.value == 0 ? 0 : 1 << b.value;
-                    ini.SetInt("Modern", "3D anisotropic filtering", samples);
-                    gpu3d::anisotropy = std::max(1, samples);
-                });
+            const std::string scalefx = res.String(enginetext::SfRow);
+            m->AddSlider(ScaleFxSetting() ? 1 : 0, 1,
+                [this, scalefx](int v) { return enginetext::FillText(scalefx, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
+                [this](Button& b) { ini.SetBool("Modern", "ScaleFX", b.value != 0); });
             m->WidenLast();
-            m->SetLastTip(res.String(enginetext::AfTip));
+            m->SetLastTip(res.String(enginetext::SfTip));
         }
-        // (the owner: "can the 3d map view match the camera perspective as the 2d view") [Modern] "3D lens": the 3D view
-        // from above's lens, the battle's own flat look first, then wider; taken at once, by a battle open behind the menu too
+        // [Modern] "Dedithering": off, light or strong (core/Dedither.h), with ScaleFX or without it, taken at once
         {
-            static const int Lenses[5] = { 8, 20, 35, 50, 70 };
-            const int now = ini.GetInt("Modern", "3D lens", 8);
-            int at = 0;
-            for (int k = 0; k < 5; k++) if (std::abs(Lenses[k] - now) < std::abs(Lenses[at] - now)) at = k;
-            const std::string lens = res.String(enginetext::LnRow);
-            m->AddSlider(at, 4,
-                [this, lens](int v) { return enginetext::FillText(lens, v == 0 ? res.String(enginetext::LnMatch) : std::to_string(Lenses[v]) + "°"); },
-                [this](Button& b) {
-                    const int deg = Lenses[std::clamp(b.value, 0, 4)];
-                    ini.SetInt("Modern", "3D lens", deg);
-                    if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetLens3D(deg);
-                    if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetLens3D(deg);
-                });
+            const std::string dither = res.String(enginetext::DdRow);
+            m->AddSlider(DitherSetting(), 2,
+                [this, dither](int v) { return enginetext::FillText(dither, res.String(v == 1 ? enginetext::DdLight : v == 2 ? enginetext::DdStrong : enginetext::DsOff)); },
+                [this](Button& b) { ini.SetInt("Modern", "Dedithering", std::clamp(b.value, 0, 2)); });
             m->WidenLast();
-            m->SetLastTip(res.String(enginetext::LnTip));
+            m->SetLastTip(res.String(enginetext::DdTip));
         }
-        // (the owner: "can the middle mouse rotation be optional with a menu item toggle after the 3d settings")
-        // [Modern] "3D middle mouse rotation": taken at once, by a battle open behind the menu too
-        m->AddCheck(enginetext::MmRow, ini.GetBool("Modern", "3D middle mouse rotation", true),
-            [this](Button& b) {
-                ini.SetBool("Modern", "3D middle mouse rotation", b.value != 0);
-                if (auto* map = dynamic_cast<BattleMap*>(battleMap.get())) map->SetMiddleTurn3D(b.value != 0);
-                if (auto* map = dynamic_cast<BattleMap*>(screen.get())) map->SetMiddleTurn3D(b.value != 0);
-            }, enginetext::MmTip);
-        m->WidenLast();
         // (round 555, the owner: every option "easily accessible and customisable through the menus") round 551's
-        // three for watching battles: [Modern] "Watch in 3D", "Replay clock" and "Hide the HUD"
+        // for watching battles: [Modern] "Replay clock" and "Hide the HUD" ("Watch in 3D" is on View3DMenu)
         {
-            const std::string watch = res.String(enginetext::DsWatch3D);
-            m->AddSlider(std::clamp(ini.GetInt("Modern", "Watch in 3D", 0), 0, 3), 3,
-                [this, watch](int v) { return enginetext::FillText(watch, res.String(enginetext::DsWatchNever + v)); },
-                [this](Button& b) { ini.SetInt("Modern", "Watch in 3D", b.value); });
-            m->WidenLast();
-            m->SetLastTip(res.String(enginetext::DsWatchTip));
             const std::string clock = res.String(enginetext::DsReplayClock);
             m->AddSlider(ini.GetBool("Modern", "Replay clock", true) ? 1 : 0, 1,
                 [this, clock](int v) { return enginetext::FillText(clock, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
@@ -920,13 +1016,6 @@ namespace wow
                 [this](Button& b) { ini.SetInt("Modern", "Hide the HUD", b.value); });
             m->WidenLast();
             m->SetLastTip(res.String(enginetext::DsHideTip));
-            // (round 587, V034-PLAN.md 4.6) [Modern] "Ride cameras": RideCameras.ini's camera for each unit type ridden
-            const std::string cams = res.String(enginetext::RcRow);
-            m->AddSlider(ini.GetBool("Modern", "Ride cameras", true) ? 1 : 0, 1,
-                [this, cams](int v) { return enginetext::FillText(cams, res.String(v ? enginetext::DsOn : enginetext::DsOff)); },
-                [this](Button& b) { ini.SetBool("Modern", "Ride cameras", b.value != 0); });
-            m->WidenLast();
-            m->SetLastTip(res.String(enginetext::RcTip));
             // (round 571, V034-PLAN.md 5.5) [Modern] "Group icons": each group's own (0), by type when crowded (1) or always (2)
             const std::string icons = res.String(enginetext::GiRow);
             static const int IconNames[3] = { enginetext::DsOff, enginetext::GiCrowded, enginetext::GiAlways };
@@ -959,8 +1048,11 @@ namespace wow
             m->WidenLast();
             m->SetLastTip(res.String(enginetext::MpTip));
             // (round 560, V034-PLAN.md 5.4 V5) the demo battles' own menu (frontend/DemoMenu.cpp)
-            m->AddButtonText(0x90B9, res.String(enginetext::DmMenu));
-            m->SetLastPlate(0x38, 0x39);     // (the owner: "regular backing like the normal buttons": an item's plate and glass, not the bottom button's corners)
+            if (!InGame() && !netMatch)     // (a demo battle isn't started over a game in hand)
+            {
+                m->AddButtonText(0x90B9, res.String(enginetext::DmMenu));
+                m->SetLastPlate(0x38, 0x39);     // (the owner: "regular backing like the normal buttons": an item's plate and glass, not the bottom button's corners)
+            }
         }
 
         m->AddBottomButton(previous, previous == CmdMainMenu ? 0x530 : 0x40F);
@@ -1234,11 +1326,12 @@ namespace wow
     // Display Settings' boxes are. "Upgraded buildings in battle" is in Modern Options too.
     namespace
     {
-        struct ModernOption { const char* name; bool on; int text; };
+        struct ModernOption { const char* name; bool on; int text; int tip = 0; };   // tip 0: text + TipOffset
         const ModernOption GameplayRows[] = {
             { "Upgraded buildings in battle", true, enginetext::UpgradedBuildings },
             { "Unlimited building", false, enginetext::UnlimitedBuilding },
             { "Building from the war map", false, enginetext::WarMapBuilding }, // (update 294)
+            { "More computer turrets", false, enginetext::CtRow, enginetext::CtTip },
             { "Enemy bases outlast their HQ", false, enginetext::KeepBuildings }, // (update 266)
             { "Skip briefings", false, enginetext::SkipBriefings },              // (update 266)
         };
@@ -1256,7 +1349,7 @@ namespace wow
                 ApplyModernOptions();
             });
             m->SetLastText("  " + res.String(o.text));    // (two spaces before, as the game's own boxes' captions)
-            m->SetLastTip(res.String(o.text + enginetext::TipOffset));
+            m->SetLastTip(res.String(o.tip ? o.tip : o.text + enginetext::TipOffset));
         }
         // (round 595, TASKLIST B1) [Modern] "Battle order": contested sectors fought in the order the editor set
         m->AddCheck(0, ini.GetBool("Modern", "Battle order", true), [this](Button& b) {
@@ -1541,6 +1634,7 @@ namespace wow
             StationOptions(*map);     // (round 608)
             map->SetBuildScenery(!netMatch && ini.GetBool("Modern", "Build the map's own buildings", false), SceneryOff());     // (round 583)
             map->SetWarMapBuilding(ini.GetBool("Modern", "Building from the war map", false));
+            map->SetMoreAiTurrets(!netMatch && ini.GetBool("Modern", "More computer turrets", false));
             map->SetBattleOrder(netMatch || ini.GetBool("Modern", "Battle order", true)); map->SetHealthRow(std::clamp(ini.GetInt("Modern", "Health boxes a row", 5), 0, 10)); map->SetEditorBuildLists(ini.GetBool("Editor", "Build lists in the editor", false)); map->SetOtherSideIcons(std::clamp(ini.GetInt("Editor", "Other side's icons", 0), 0, 2)); map->SetBuildListTips(std::clamp(ini.GetInt("Modern", "Build List tips", 1), 0, 2)); res.SetMadeIcons(ini.GetBool("Modern", "Made icons", false)); map->SetSceneryInLists(ini.GetBool("Editor", "Scenery in the Build Lists", false)); map->SetBothSidesLists(std::clamp(ini.GetInt("Modern", "Both sides' Build Lists", 0), 0, 2));
         }
     }
@@ -2148,6 +2242,7 @@ namespace wow
         StationOptions(*map);     // (round 608)
         map->SetBuildScenery(!netMatch && ini.GetBool("Modern", "Build the map's own buildings", false), SceneryOff());  // (round 583)
         map->SetWarMapBuilding(ini.GetBool("Modern", "Building from the war map", false)); // (update 294)
+        map->SetMoreAiTurrets(!netMatch && ini.GetBool("Modern", "More computer turrets", false));
         map->SetBattleOrder(netMatch || ini.GetBool("Modern", "Battle order", true)); map->SetHealthRow(std::clamp(ini.GetInt("Modern", "Health boxes a row", 5), 0, 10)); map->SetEditorBuildLists(ini.GetBool("Editor", "Build lists in the editor", false)); map->SetOtherSideIcons(std::clamp(ini.GetInt("Editor", "Other side's icons", 0), 0, 2)); map->SetBuildListTips(std::clamp(ini.GetInt("Modern", "Build List tips", 1), 0, 2)); res.SetMadeIcons(ini.GetBool("Modern", "Made icons", false)); map->SetSceneryInLists(ini.GetBool("Editor", "Scenery in the Build Lists", false)); map->SetBothSidesLists(std::clamp(ini.GetInt("Modern", "Both sides' Build Lists", 0), 0, 2));  // (round 462)
         map->SetSoundLength([this](int id) { return sound.LengthTicks(id); });
         map->SetDeposits(std::move(deposits), ini.GetFloat("Tweak", "Resource Drop Off Rate", 3.0f));
@@ -2374,6 +2469,7 @@ namespace wow
         m->AddButton(Commands::Back, 0x405);           // "Resume Campaign (Escape)"
         m->FocusLast();
         m->AddButton(CmdMainMenu, 0x40A);              // "Return to Main Menu"
+        if (ModernOn()) m->AddButton(CmdDisplaySettings, 0x410);    // (the owner: the graphics options in-game)
         m->AddButton(CmdCriticalEvents, 0x412);
         m->AddButton(CmdSoundControl, 0x411);
         if (ModernOn())     // (round 387: hidden with WoW Engine's options off)
@@ -2409,6 +2505,7 @@ namespace wow
         // (in the war map menu's order, update 263, the owner; Sound Control a button like the rest, not the
         // bottom one the game had; the last, Modern Gameplay, on the bottom button's rounded plate instead, so the
         // menu ends as the game's did, update 265, the owner; since 270 the bottom one is Auto Resolve Battle)
+        if (ModernOn()) m->AddButton(CmdDisplaySettings, 0x410);    // (the owner: the graphics options in-game)
         m->AddButton(CmdCriticalEvents, 0x412);
         m->AddButton(CmdSoundControl, 0x411);
         if (ModernOn())     // (round 387: hidden with WoW Engine's options off)
@@ -2502,6 +2599,7 @@ namespace wow
         case CmdQuitGame: if (netMatch) EndMatch({}, true); SaveCampaign(); quit = true; break; // 0x70 -> 0x80B4 as well
         case CmdSoundControl: { int back = BackTo(command.id, current); ShowMenu(SoundControl(back), back); } break;
         case CmdDisplaySettings: { int back = BackTo(command.id, current); ShowMenu(DisplaySettings(back), back); } break;
+        case CmdView3D: { int back = BackTo(command.id, current); ShowMenu(View3DMenu(back), back); } break;
         case CmdCriticalEvents: { int back = BackTo(command.id, current); ShowMenu(CriticalEvents(back), back); } break;
         case CmdModernOptions: { int back = BackTo(command.id, current); ShowMenu(ModernOptions(back), back); } break;
         case CmdModernGameplay: { int back = BackTo(command.id, current); ShowMenu(ModernGameplay(back), back); } break;
@@ -3596,7 +3694,9 @@ namespace wow
         // the cursor animates (0x403890 -> 0x40CDC0 -> 0x40EF20(0x80, loop)): the wait cursor's frames go round, a
         // one-frame cursor stays as it is
         cursorFrame += 0x80;
-        if (cursorGtype && !res.GetFrame(cursorGtype, cursorFrame >> 8)) cursorFrame = 0;
+        // (by the sprite's own count: a frame past its end is its last again, never none, so the frames ran on without
+        // end, a new system cursor made for each until Windows had no more and a second pointer was drawn)
+        if (const Sprite* s = cursorGtype ? res.GetSprite(cursorGtype) : nullptr; s && (cursorFrame >> 8) >= s->FrameCount()) cursorFrame = 0;
         sound.Update();
         if (!screen) return;
         if (delayed)
@@ -4148,6 +4248,8 @@ namespace wow
         s.showLights = !ini.GetBool("Modern", "Original Display Settings", false) || ini.GetBool("Options", "Show lights", true);
         s.showShadows = ini.GetBool("Options", "Show vehicle shadows", true);
         s.wofBrightness = ini.GetFloat("Game", "WOF Brightness", 2.5f);
+        s.headlightGlare = ini.GetBool("Modern", "Original Display Settings", false) ? 1.0f
+            : std::clamp(ini.GetFloat("Game", "Headlight Glare", 0.4f), 0.0f, 1.0f);
         s.zoomerSpeed = ini.GetFloat("Tweak", "Battlemap Zoomer Speed", 2.5f);
         s.lookScale = ini.GetFloat("Tweak", "Audible radius multiplier", 1.0f);
         // "Game Frequency" is a registry value at the game key's root (0x401770 -> 0x411810 / 0x4119A0, default 30),
@@ -4172,6 +4274,10 @@ namespace wow
         gpu3d::anisotropy = std::clamp(ini.GetInt("Modern", "3D anisotropic filtering", 0), 1, 16);
         s.walkAbout = ini.GetBool("Modern", "Walk about", false) || s.battle3D;     // (update 326, docs/WALKABOUT.md)
         s.walkDrawing = std::clamp(ini.GetInt("Modern", "Walk about drawing", 3), 0, 3);     // (rounds 545-547)
+        s.effects3D = std::clamp(ini.GetInt("Modern", "3D effects", 0), 0, 2);
+        s.smooth3D = std::clamp(ini.GetInt("Modern", "3D smoothing", 0), 0, 2);
+        s.smoothAngle3D = ini.GetFloat("Modern", "3D smoothing angle", 35.3f);     // (clamped where it's used)
+        if (const char* e = std::getenv("WOWENGINE_WALK_FX")) s.effects3D = std::clamp(std::atoi(e), 0, 2);     // (scripted runs)
         s.walkGpu = ini.GetBool("Modern", "Walk about GPU", false) || s.battle3D;     // (V034-PLAN.md 4.3, the GPU's drawing)
         // (round 551, V034-PLAN.md 4.4) [Modern] "Watch in 3D": 0 never (the default), 1 the demo battles, 2 the
         // replays, 3 both, opened in the 3D view from above with the camera following the fighting
@@ -4732,7 +4838,26 @@ namespace wow
         {
             const IndexedImage* back = res.GetFrame(screen->Background(), 0);
             const bool own = back && back->width <= 640 && back->height <= 480;
-            canvas.DrawSprite(screen->Background(), 0, own ? ox : 0, own ? oy : 0);
+            // (past 1920 x 1080 a menu's background is scaled to cover the picture, its shape kept and the middle of
+            // it shown, through ScaleFX when that's on; the screens drawn from the top left keep theirs as it is)
+            const int id = screen->Id();
+            const bool topLeft = id == Briefing::Id || id == Debriefing::Id || id == ResearchScreen::Id || id == CdPlayer::Id;
+            const int pw = canvas.Width(), ph = canvas.Height();
+            if (back && !topLeft && (pw > 1920 || ph > 1080) && (pw > back->width || ph > back->height))
+            {
+                const int bw = back->width, bh = back->height;
+                std::vector<uint32_t> art(size_t(bw) * size_t(bh), 0xFF000000u);
+                Canvas layer(art.data(), bw, bh, res);
+                layer.DrawSprite(screen->Background(), 0, 0, 0);
+                // the part of it with the picture's shape
+                const int sw = std::min(bw, int(int64_t(bh) * pw / ph)), sh = std::min(bh, int(int64_t(bw) * ph / pw));
+                std::vector<uint32_t> part(size_t(sw) * size_t(sh));
+                for (int y = 0; y < sh; y++)
+                    std::copy_n(art.data() + size_t((bh - sh) / 2 + y) * size_t(bw) + size_t((bw - sw) / 2), sw, part.data() + size_t(y) * size_t(sw));
+                ScaleInto(part.data(), sw, sh, canvas.Pixels(), pw, ph);
+            }
+            else
+                canvas.DrawSprite(screen->Background(), 0, own || topLeft ? ox : 0, own || topLeft ? oy : 0);
         }
         int mx = 0, my = 0, mw = 0, mh = 0;
         if (MenuArea(mx, my, mw, mh))
@@ -5148,6 +5273,12 @@ namespace wow
         return 0;
     }
 
+    void FrontEnd::FrameTick(double updates)
+    {
+        if (!screen || overlay) return;
+        if (WarMap* map = dynamic_cast<WarMap*>(screen.get())) map->FrameScroll(updates);
+    }
+
     void FrontEnd::OnWheel(int steps)
     {
         if (!steps) return;
@@ -5177,6 +5308,7 @@ namespace wow
                 }
                 return;
             }
+            if (map->WheelZoom(steps)) return;      // (MODERN, the owner: the war map's zoom)
         }
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->MapEditWheel(steps)) return;   // (MODERN: the map edit panel; in 3D, over the panel only)
         if (BattleMap* b = dynamic_cast<BattleMap*>(screen.get()); b && b->Walking()) { b->WalkWheel(steps); return; }  // (round 544)
@@ -5191,21 +5323,24 @@ namespace wow
         if (desktopW <= 0 || desktopH <= 0) return;
         auto shapeOff = [&](const Mode& m) { return std::abs(m.w * desktopH - m.h * desktopW); };
         const Mode* best = nullptr;
+        // (a first start picks among the sizes with artwork; the larger ones are Display Settings' to choose)
+        auto larger = [](const Mode& m) { return m.w > 1920 || m.h > 1080; };
         if (desktopW > 1920 || desktopH > 1080)
         {
             // past the largest: the size nearest the desktop's shape, the larger of equals
             for (const Mode& m : Modes)
-                if (!best || shapeOff(m) * int64_t(best->w) * best->h < shapeOff(*best) * int64_t(m.w) * m.h ||
+                if (larger(m)) continue;
+                else if (!best || shapeOff(m) * int64_t(best->w) * best->h < shapeOff(*best) * int64_t(m.w) * m.h ||
                     (shapeOff(m) == 0 && shapeOff(*best) == 0 && m.w > best->w)) best = &m;
         }
         else
         {
-            for (const Mode& m : Modes) if (m.w == desktopW && m.h == desktopH) best = &m;
+            for (const Mode& m : Modes) if (!larger(m) && m.w == desktopW && m.h == desktopH) best = &m;
             // not one of them: the largest that fits, one of the desktop's shape first
             if (!best)
                 for (const Mode& m : Modes)
                 {
-                    if (m.w > desktopW || m.h > desktopH) continue;
+                    if (larger(m) || m.w > desktopW || m.h > desktopH) continue;
                     const bool same = shapeOff(m) == 0, bestSame = best && shapeOff(*best) == 0;
                     if (!best || (same && !bestSame) || (same == bestSame && m.w * m.h > best->w * best->h)) best = &m;
                 }
@@ -5224,7 +5359,13 @@ namespace wow
         if (screen)
         {
             const int id = screen->Id();
-            if (id == Briefing::Id || id == Debriefing::Id || id == ResearchScreen::Id || id == CdPlayer::Id) return;
+            if (id == Briefing::Id || id == Debriefing::Id || id == ResearchScreen::Id || id == CdPlayer::Id)
+            {
+                // (past 1920 x 1080, that size's layout in the middle of the picture)
+                x = std::max(0, (pictureW - 1920) / 2);
+                y = std::max(0, (pictureH - 1080) / 2);
+                return;
+            }
         }
         x = std::max(0, (pictureW - 640) / 2);
         y = std::max(0, (pictureH - 480) / 2);
@@ -5255,6 +5396,8 @@ namespace wow
         if (c.gtype != cursorGtype) { cursorGtype = c.gtype; cursorFrame = 0; }     // a new cursor starts at its first frame (0x40CD30)
         if (hardwareCursor)
             if (SDL_Cursor* hw = HardwareCursor(c.gtype, cursorFrame >> 8, c.dx, c.dy)) { ShowHardwareCursor(hw); return; }
+        // (none to be had: the picture's own, and the system's last one hidden, not left beside it)
+        if (hardwareCursor && mouseInside) ShowHardwareCursor(nullptr);
         if (mouseInside) canvas.DrawSprite(c.gtype, cursorFrame >> 8, mouseX + c.dx, mouseY + c.dy);
     }
 

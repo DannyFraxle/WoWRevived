@@ -62,6 +62,23 @@ namespace wow
         return true;
     }
 
+    void Video::SetDedither(int strength)
+    {
+        ditherStrength = std::clamp(strength, 0, 2);
+        if (ditherStrength && !dedither) dedither = std::make_unique<Dedither>();
+        else if (!ditherStrength) dedither.reset();
+    }
+
+    const uint32_t* Video::Shown()
+    {
+        if (!dedither) return pixels.data();
+        const uint32_t* even = dedither->Apply(pixels.data(), width, height, ditherStrength);
+        if (!mask || !mask->Takes(pixels.data())) return even;
+        smoothed.assign(even, even + pixels.size());
+        mask->Restore(smoothed.data(), pixels.data());     // (icons and letters as they were)
+        return smoothed.data();
+    }
+
     void Video::SetStretch(bool on)
     {
         if (on == stretch) return;
@@ -116,9 +133,10 @@ namespace wow
 
     void Video::Present()
     {
-        if (presenter) { presenter->Present(pixels.data(), width, height, stretch); return; }
+        const uint32_t* picture = Shown();
+        if (presenter) { presenter->Present(picture, width, height, stretch); return; }
         Present_Filter();
-        SDL_UpdateTexture(texture, nullptr, pixels.data(), width * int(sizeof(uint32_t)));
+        SDL_UpdateTexture(texture, nullptr, picture, width * int(sizeof(uint32_t)));
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         SDL_RenderTexture(renderer, texture, nullptr, nullptr);

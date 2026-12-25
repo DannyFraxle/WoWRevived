@@ -87,6 +87,54 @@ namespace wow
             out[3] = a; out[4] = b; out[5] = c;
             out[6] = u0; out[7] = u1; out[8] = u2;
         }
+        // the three above in full precision, for the 3D view (matrices in the same 4096-is-one units)
+        void SmoothApply(const double m[9], double x, double y, double z, double out[3])
+        {
+            for (int i = 0; i < 3; i++) out[i] = (m[i] * x + m[3 + i] * y + m[6 + i] * z) / 4096.0;
+        }
+        void SmoothMul(const double a[9], const double b[9], double out[9])
+        {
+            double r[9];
+            for (int k = 0; k < 3; k++)
+                for (int i = 0; i < 3; i++) r[3 * k + i] = (b[3 * k] * a[i] + b[3 * k + 1] * a[3 + i] + b[3 * k + 2] * a[6 + i]) / 4096.0;
+            std::copy(r, r + 9, out);
+        }
+        void SmoothRotation(int a0, int a1, int a2, double out[9])
+        {
+            const double k = 0.001533980787841797;
+            const double r0 = int16_t(a0) * k, r1 = int16_t(a1) * k, r2 = int16_t(a2) * k;
+            const double c0 = detmath::Cos(r0), s0 = detmath::Sin(r0), c1 = detmath::Cos(r1), s1 = detmath::Sin(r1), c2 = detmath::Cos(r2), s2 = detmath::Sin(r2);
+            out[0] = 4096.0 * (c2 * c1);
+            out[3] = 4096.0 * -(s2 * c1);
+            out[6] = 4096.0 * s1;
+            out[1] = 4096.0 * (s2 * c0 + s1 * s0 * c2);
+            out[4] = 4096.0 * (c2 * c0 - s0 * (s2 * s1));
+            out[7] = 4096.0 * -(s0 * c1);
+            out[2] = 4096.0 * (s2 * s0 - s1 * c2 * c0);
+            out[5] = 4096.0 * (s0 * c2 + c0 * (s2 * s1));
+            out[8] = 4096.0 * (c1 * c0);
+        }
+        void SmoothTilt(const Landscape& land, int x, int y, bool follow, double out[9])
+        {
+            if (!follow)
+            {
+                const double swap[9] = { 4096, 0, 0, 0, 0, 4096, 0, 4096, 0 };
+                std::copy(swap, swap + 9, out);
+                return;
+            }
+            int n[3];
+            land.NormalAt(x, y, n);
+            double a = n[0], b = n[1], c = n[2] ? n[2] : 0x1000;
+            const double len = std::sqrt(a * a + b * b + c * c);
+            a *= 4096.0 / len; b *= 4096.0 / len; c *= 4096.0 / len;
+            const double len2 = std::max(1.0, std::sqrt(b * b + c * c));
+            const double u1 = c * 4096.0 / len2, u2 = -b * 4096.0 / len2;
+            double s0 = (u1 * c - u2 * b) / 4096.0, s1 = u2 * a / 4096.0, s2 = -u1 * a / 4096.0;
+            const double len3 = std::max(1.0, std::sqrt(s0 * s0 + s1 * s1 + s2 * s2));
+            out[0] = s0 * 4096.0 / len3; out[1] = s1 * 4096.0 / len3; out[2] = s2 * 4096.0 / len3;
+            out[3] = a; out[4] = b; out[5] = c;
+            out[6] = 0; out[7] = u1; out[8] = u2;
+        }
         // the iso projection (as 0x49EA21), kept to a word
         int16_t ProjectY(int topY, int32_t y, int32_t h)
         {
@@ -477,9 +525,12 @@ namespace wow
     }
 
     void WofInstance::Faces(const Landscape::Sun& sun, std::vector<Face>& out, std::span<const PointSource> lights,
-                            float wofBrightness, float level) const
+                            float wofBrightness, float level, const Landscape* fineLand) const
     {
-        FacesOf(world, sun, out, lights, wofBrightness, level);
+        SmoothPoints points;
+        const bool fine = fineLand && posed && !stitched && !pieces.empty();   // (a Stitch's points are only world's)
+        if (fine) SmoothPose(*fineLand, false, points);
+        FacesOf(world, sun, out, lights, wofBrightness, level, fine ? &points : nullptr);
     }
 
     // MODERN (the owner: "Some units and buildings are not flat on the ground and are at an angle"): Transform turns
@@ -491,86 +542,106 @@ namespace wow
     bool WofInstance::LevelMap(const Landscape& land, double q[9], double off[3]) const
     {
         if (!posed || stitched || pieces.empty()) return false;
-        int32_t tilt[9], m1[9], lm[9], lt[3];
-        GroundTilt(land, lastX, lastY, !lastUpright && groundFollow != 0, tilt);
-        Rotation(int16_t(0xFF92), 0x400 - lastHeading, 0x800, m1);
-        MatMul(tilt, m1, m1);
-        Rotation(0, 0x400 - lastHeading, 0x800, lm);
-        const Piece& r = pieces[size_t(root)];
-        if (frames)
-        {
-            const size_t k = Key(root);
-            const auto place = [&](size_t o, float sign) { return int16_t(int32_t(float(int32_t(U32At(file, k + o))) * sign * 16384.0f / keyScale)); };
-            Apply(lm, place(0x14, 1.0f), place(0x18, -1.0f), place(0x1C, 1.0f), lt);
-        }
-        else Apply(lm, r.pivot[0], -r.pivot[1], r.pivot[2], lt);
-        MatMul(tilt, lm, lm);
+        double tilt[9], m1[9], lm[9];
+        SmoothTilt(land, lastX, lastY, !lastUpright && groundFollow != 0, tilt);
+        SmoothRotation(int16_t(0xFF92), 0x400 - lastHeading, 0x800, m1);
+        SmoothMul(tilt, m1, m1);
+        SmoothRotation(0, 0x400 - lastHeading, 0x800, lm);
+        SmoothMul(tilt, lm, lm);
         // Q = level's turn x posed's turn transposed (Apply's matrices: element (row i, column j) at [3j + i])
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++)
             {
                 double s = 0;
-                for (int k = 0; k < 3; k++) s += double(lm[3 * k + i]) * double(m1[3 * k + j]);
+                for (int k = 0; k < 3; k++) s += lm[3 * k + i] * m1[3 * k + j];
                 q[3 * i + j] = s / (4096.0 * 4096.0);
             }
-        const int32_t d = (Mul(lt[1], sy) >> 16) + (Mul(lt[2], sz) >> 16);
-        std::vector<std::vector<std::array<int32_t, 3>>> levelWorld(pieces.size());
-        LevelWalk(root, lastX, lastY - d, lastZ - d, lm, lt, levelWorld);
+        SmoothPoints posedPoints, levelPoints;
+        SmoothPose(land, false, posedPoints);
+        SmoothPose(land, true, levelPoints);
         // the offset from the two poses' middles
         double mw[3] = {}, ml[3] = {};
         size_t n = 0;
-        for (size_t p = 0; p < pieces.size() && p < world.size(); p++)
-            for (size_t i = 0; i < world[p].size() && i < levelWorld[p].size(); i++, n++)
-                for (int k = 0; k < 3; k++) { mw[k] += world[p][i][size_t(k)]; ml[k] += levelWorld[p][i][size_t(k)]; }
+        for (size_t p = 0; p < posedPoints.size(); p++)
+            for (size_t i = 0; i < posedPoints[p].size() && i < levelPoints[p].size(); i++, n++)
+                for (int k = 0; k < 3; k++) { mw[k] += posedPoints[p][i][size_t(k)]; ml[k] += levelPoints[p][i][size_t(k)]; }
         if (n == 0) return false;
         for (int k = 0; k < 3; k++) { mw[k] /= double(n); ml[k] /= double(n); }
         for (int i = 0; i < 3; i++) off[i] = ml[i] - (q[3 * i] * mw[0] + q[3 * i + 1] * mw[1] + q[3 * i + 2] * mw[2]);
         return true;
     }
 
-    // Walk's points, for LevelMap: the same turns and places, into `out`, nothing of the screen's touched
-    void WofInstance::LevelWalk(int p, int ox, int oy, int oz, int32_t mm[9], int32_t tt[3],
-                                std::vector<std::vector<std::array<int32_t, 3>>>& out) const
+    bool WofInstance::SmoothWorldPoint(const Landscape& land, int piece, int vertex, double out[3]) const
+    {
+        if (!posed || stitched || piece < 0 || size_t(piece) >= pieces.size() || vertex < 0) return false;
+        SmoothPoints points;
+        SmoothPose(land, false, points);
+        if (size_t(vertex) >= points[size_t(piece)].size()) return false;
+        for (int k = 0; k < 3; k++) out[k] = points[size_t(piece)][size_t(vertex)][size_t(k)];
+        return true;
+    }
+
+    // Transform again, nothing rounded and nothing of the screen's touched
+    void WofInstance::SmoothPose(const Landscape& land, bool level, SmoothPoints& out) const
+    {
+        out.assign(pieces.size(), {});
+        double tilt[9], mm[9], tt[3];
+        SmoothTilt(land, lastX, lastY, !lastUpright && groundFollow != 0, tilt);
+        SmoothRotation(level ? 0 : int16_t(0xFF92), 0x400 - lastHeading, 0x800, mm);
+        const Piece& r = pieces[size_t(root)];
+        if (frames)
+        {
+            const size_t k = Key(root);
+            const auto place = [&](size_t o, double sign) {
+                const double v = double(float(int32_t(U32At(file, k + o)))) * sign * 16384.0 / double(keyScale);
+                const int32_t whole = int32_t(v);
+                return v + double(int32_t(int16_t(whole)) - whole);    // (kept to a word, as the game's)
+            };
+            SmoothApply(mm, place(0x14, 1.0), place(0x18, -1.0), place(0x1C, 1.0), tt);
+        }
+        else SmoothApply(mm, r.pivot[0], -r.pivot[1], r.pivot[2], tt);
+        SmoothMul(tilt, mm, mm);
+        const double d = tt[1] * double(sy) / 65536.0 + tt[2] * double(sz) / 65536.0;
+        const double origin[3] = { double(lastX), double(lastY) - d, double(lastZ) - d };
+        SmoothWalk(root, origin, mm, tt, out);
+    }
+
+    void WofInstance::SmoothWalk(int p, const double origin[3], const double parent[9], const double tt[3], SmoothPoints& out) const
     {
         const Piece& piece = pieces[size_t(p)];
+        double mm[9];
+        std::copy(parent, parent + 9, mm);
         if (frames)
         {
             const size_t k = Key(p);
-            int32_t key[9];
-            for (int i = 0; i < 9; i++) key[i] = S16At(file, k + size_t(i) * 2);
-            MatMul(mm, key, mm);
+            double key[9];
+            for (int i = 0; i < 9; i++) key[i] = double(S16At(file, k + size_t(i) * 2));
+            SmoothMul(mm, key, mm);
         }
+        const double scale[3] = { double(sx) / 65536.0, double(sy) / 65536.0, double(sz) / 65536.0 };
         auto& w = out[size_t(p)];
         w.resize(size_t(piece.vertexCount));
         for (int i = 0; i < piece.vertexCount; i++)
         {
             size_t o = size_t(vertices) + piece.vertexOffset + size_t(i) * 6;
-            int32_t v[3];
-            Apply(mm, S16At(file, o), S16At(file, o + 2), S16At(file, o + 4), v);
-            int32_t wx = Add(v[0], tt[0]), wy = Add(v[1], tt[1]), wz = Add(v[2], tt[2]);
-            wx = Add(Mul(wx, sx) >> 16, ox);
-            wy = Add(Mul(wy, sy) >> 16, oy);
-            wz = Add(Mul(wz, sz) >> 16, oz);
-            w[size_t(i)] = { wx, wy, wz };
+            double v[3];
+            SmoothApply(mm, S16At(file, o), S16At(file, o + 2), S16At(file, o + 4), v);
+            for (int k = 0; k < 3; k++) w[size_t(i)][size_t(k)] = (v[k] + tt[k]) * scale[k] + origin[k];
         }
         for (int c : piece.children)
         {
             if (c < 0 || c >= int(pieces.size())) continue;
-            int32_t saveM[9], saveT[3];
-            std::copy(mm, mm + 9, saveM);
-            std::copy(tt, tt + 3, saveT);
             const Piece& child = pieces[size_t(c)];
-            int32_t dd[3];
-            Apply(mm, child.pivot[0], child.pivot[1], child.pivot[2], dd);
-            for (int k = 0; k < 3; k++) tt[k] = Add(tt[k], dd[k]);
-            LevelWalk(c, ox, oy, oz, mm, tt, out);
-            std::copy(saveM, saveM + 9, mm);
-            std::copy(saveT, saveT + 3, tt);
+            double d[3], at[3];
+            SmoothApply(mm, child.pivot[0], child.pivot[1], child.pivot[2], d);
+            for (int k = 0; k < 3; k++) at[k] = tt[k] + d[k];
+            SmoothWalk(c, origin, mm, at, out);
         }
     }
 
     void WofInstance::FacesOf(const std::vector<std::vector<std::array<int32_t, 3>>>& points, const Landscape::Sun& sun,
-                              std::vector<Face>& out, std::span<const PointSource> lights, float wofBrightness, float level) const
+                              std::vector<Face>& out, std::span<const PointSource> lights, float wofBrightness, float level,
+                              const SmoothPoints* smoothPoints) const
     {
         for (int p : DepthOrder())
         {
@@ -591,7 +662,11 @@ namespace wow
                 Face o;
                 for (int k = 0; k < 3; k++)
                 {
-                    for (int j = 0; j < 3; j++) o.p[k][j] = w[fd[k]][size_t(j)];
+                    for (int j = 0; j < 3; j++)
+                    {
+                        o.p[k][j] = w[fd[k]][size_t(j)];
+                        o.s[k][j] = smoothPoints ? (*smoothPoints)[size_t(p)][fd[k]][size_t(j)] : double(o.p[k][j]);
+                    }
                     o.uv[k][0] = fd[4 + k * 2];
                     o.uv[k][1] = fd[5 + k * 2];
                     o.light[k] = vertexLight[fd[k]];

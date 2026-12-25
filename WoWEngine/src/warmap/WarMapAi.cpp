@@ -504,7 +504,75 @@ namespace wow
     {
         static const std::vector<AiSite> none;
         auto it = aiSites.find(sector);
-        return it == aiSites.end() ? none : it->second;
+        if (it == aiSites.end()) return none;
+        if (!moreAiTurrets || match) return it->second;
+        auto wide = aiSitesWide.find(sector);
+        if (wide == aiSitesWide.end()) wide = aiSitesWide.emplace(sector, AiWidened(sector, it->second)).first;
+        return wide->second;
+    }
+
+    // MODERN ("More computer turrets"): the plan, then up to four turret sites round each of its buildings, after
+    // its own so those are filled first. The turrets are the plan's own kinds, taken in turn; a sector whose plan
+    // has none gets none. Worked out from the plan and the ground only, never from what stands there, so a turret
+    // built on one of these sites still finds it (AiSiteObject).
+    std::vector<WarMap::AiSite> WarMap::AiWidened(int sector, const std::vector<AiSite>& plan) const
+    {
+        constexpr int PerBuilding = 4;
+        std::vector<AiSite> out = plan;
+        const Landscape* land = sectorLand ? sectorLand(sector) : nullptr;
+        if (!land) return out;
+        const auto fence = [](int t) { return t >= 451 && t <= 456; };
+        const auto turret = [](int t) { return (t >= 0x32 && t <= 0x39) || (t >= 0x6F && t <= 0x76); };
+        const auto radius = [this](int t) { auto u = unitData.find(t); return u == unitData.end() ? 8 : int(u->second.currentHitPoints); };
+        std::vector<int> kinds;
+        for (const AiSite& s : plan)
+            if (turret(s.type) && std::find(kinds.begin(), kinds.end(), s.type) == kinds.end()) kinds.push_back(s.type);
+        if (kinds.empty()) return out;
+        const int cell = std::max(1, int(land->Cell()));
+        size_t next = 0;
+        for (const AiSite& b : plan)
+        {
+            const int cls = AiClass(b.type);
+            if (cls < 3 || cls > 6 || !b.x || !b.y) continue;
+            int added = 0;
+            for (int ring = 0; ring < 3 && added < PerBuilding; ring++)
+                for (int k = 0; k < 8 && added < PerBuilding; k++)
+                {
+                    const int type = kinds[next % kinds.size()];
+                    const int size = ((2 * radius(type)) + 14) & ~15;
+                    const double h = size / 2.0;
+                    const double d = radius(b.type) + h + 8 + ring * std::max(size, 16);
+                    // the diagonals first, then the sides
+                    const double a = 6.283185307179586 * ((k < 4 ? k + 0.5 : k - 4) / 4.0);
+                    AiSite c;
+                    c.type = type;
+                    c.x = b.x + int(std::lround(d * std::cos(a)));
+                    c.y = b.y + int(std::lround(d * std::sin(a)));
+                    if (c.x <= 0 || c.y <= 0) continue;
+                    const int tx = int((int64_t(c.x) << 16) / cell), ty = int((int64_t(c.y) << 16) / cell);
+                    const int hv = int(((int64_t(size) << 16) / cell + 1) / 2);
+                    if (!land->CanBuildAt(tx - hv, ty - hv, tx + hv, ty + hv, false)) continue;
+                    const bool clear = std::none_of(out.begin(), out.end(), [&](const AiSite& p)
+                    {
+                        if (!p.x && !p.y) return false;
+                        double px = p.x, py = p.y, r = radius(p.type);
+                        if (fence(p.type))   // the nearest point of the fence's run
+                        {
+                            const double ex = p.x2 - p.x, ey = p.y2 - p.y, len = ex * ex + ey * ey;
+                            const double t = len > 0 ? std::clamp(((c.x - px) * ex + (c.y - py) * ey) / len, 0.0, 1.0) : 0.0;
+                            px += t * ex; py += t * ey; r = 8;
+                        }
+                        const double dx = std::max(std::abs(c.x - px) - h, 0.0), dy = std::max(std::abs(c.y - py) - h, 0.0);
+                        return dx * dx + dy * dy < r * r;
+                    });
+                    if (!clear) continue;
+                    out.push_back(c);
+                    added++;
+                    next++;
+                }
+        }
+        SDL_Log("War map AI: sector %d has %zu extra turret sites", sector, out.size() - plan.size());
+        return out;
     }
 
     bool WarMap::AiFinished(int ref) const // 0x42AA70

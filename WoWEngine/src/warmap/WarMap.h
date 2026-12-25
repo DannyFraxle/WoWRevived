@@ -18,6 +18,8 @@
 #include "core/ObjOjd.h"
 #include "core/BuildList.h"
 #include "core/Landscape.h"
+#include "core/Dedither.h"
+#include "core/ScaleFx.h"
 #include "core/Research.h"
 #include "frontend/Briefing.h"
 #include "frontend/Menu.h"
@@ -309,7 +311,10 @@ namespace wow
             aiTweaks = tweaks;
             aiWeights = std::move(weights);
             aiSites = std::move(sites);
+            aiSitesWide.clear();
         }
+        // MODERN (docs/MODERN.md "More computer turrets"): extra turret sites round the computer player's buildings
+        void SetMoreAiTurrets(bool on) { if (on != moreAiTurrets) { moreAiTurrets = on; aiSitesWide.clear(); } }
         // (round 488, the battle map editor's AI tables) each tweak by its [Tweak] key; the live values, changed at once
         static const std::vector<std::pair<const char*, float AiTweaks::*>>& AiTweakFields()
         {
@@ -616,6 +621,11 @@ namespace wow
         // (round 464, V034-PLAN.md 1.7n) a travelling counter in the editors: arrive (1), called back (-1), moved along (0)
         void EditorTravel(int index, int how, float along = 0.0f);
         bool EditorWheel(int steps);    // the wheel over a travelling counter in the editors (true: taken)
+        // MODERN (the owner): the mouse wheel zooms the map in and out about the point under the mouse (true: taken)
+        bool WheelZoom(int steps);
+        // MODERN (the owner): the edge scroll at the screen's rate: called once a drawn frame with the updates' worth
+        // of time since the last (1.0 = one update); from the first call on the update's own edge scroll stops
+        void FrameScroll(double updates);
         // (round 584) in the Resource views the wheel over a sector adds to or takes from its deposit of the view's
         // kind; the sector and kind changed last (for the editor's undo to gather a turn of the wheel into one)
         int depositWheelSector = 0, depositWheelKind = -1;
@@ -653,6 +663,7 @@ namespace wow
             if (players) aiSites = factionSites[PlayersHuman() ? 0 : 1];
             else aiSites = aiSitesOwn;
             if (aiSites.empty()) aiSites = factionSites[(players ? PlayersHuman() : OtherIsHuman()) ? 0 : 1];
+            aiSitesWide.clear();
             ai = AiState{};
         }
         // (update 352, the save editor) an object made as the game makes a new one (AddObject: its ids, a factory if its
@@ -724,9 +735,34 @@ namespace wow
         int hudW = 640, hudH = 480;
         int HudX(int px) const { return px < 0 ? px : int(int64_t(px) * hudW / viewW); }
         int HudY(int py) const { return py < 0 ? py : int(int64_t(py) * hudH / viewH); }
-        int MapX(int hx) const { return hx < 0 ? hx : int(int64_t(hx) * viewW / hudW); }
-        int MapY(int hy) const { return hy < 0 ? hy : int(int64_t(hy) * viewH / hudH); }
+        int MapX(int hx) const { return hx < 0 ? hx : int(int64_t(hx) * ViewW() / hudW); }
+        int MapY(int hy) const { return hy < 0 ? hy : int(int64_t(hy) * ViewH() / hudH); }
+        // a point on the map's view (the map's pixels from the camera) in the panels' space
+        int MapToHudX(int mx) const { return int(int64_t(mx) * hudW / std::max(1, ViewW())); }
+        int MapToHudY(int my) const { return int(int64_t(my) * hudH / std::max(1, ViewH())); }
+        // MODERN (the owner: the wheel's zoom): ViewW / ViewH are the map's pixels the view covers (the picture's
+        // size over the zoom). At 1 the map is drawn straight onto the picture, otherwise into zoomLayer and scaled.
+        float zoom = 1.0f;
+        float MinZoom() const;
+        void SetZoom(float z, int hudAtX, int hudAtY);
+        mutable std::vector<uint32_t> zoomLayer;
+        // ([Modern] "ScaleFX", zoomed in) the whole map's ground upscaled once and kept (core/ScaledMap.h): made again
+        // only when a colour of it changes (a border lit, a holder changed), so scrolling doesn't upscale anything
+        struct GroundAtlas
+        {
+            std::vector<uint32_t> flat, view, weathered, over;   // the ground at 1x; the view's parts of it
+            std::unique_ptr<ScaleFx> ground, above;
+            std::unique_ptr<Dedither> even;
+            const uint32_t* scaled = nullptr;
+            uint64_t key = 0;
+        };
+        mutable GroundAtlas atlas;
+        std::array<int, 256> GroundLevels() const;
+        bool DrawScaled(Canvas& canvas, int lw, int lh) const;
+        bool frameScrolling = false;     // FrameScroll has been called: the update leaves the edge scroll to it
+        double scrollRestX = 0, scrollRestY = 0;   // the per-frame scroll's part pixels
         void DrawMap(Canvas& canvas) const;
+        void DrawOverMap(Canvas& canvas) const;     // routes, counters and the rest: DrawMap without the ground
         void DrawMovingWeather(uint32_t* out, int pitch, const IndexedImage* sectors, int dx, int dy, int sx, int sy, int w, int h) const;    // (round 533)
         void DrawPanels(Canvas& canvas) const;
         mutable std::vector<uint32_t> panelUnder, panelOver;
@@ -895,6 +931,15 @@ namespace wow
         std::map<int, ObjectTail> factories;
         ObjOjd::ManufactureModifiers manufacture;
         void ReadFactories();
+        // Whether this factory may still build: its constructor is still on the map (not a ref in destroyed), its
+        // sector is on the map, and the sector is still held by the constructor's side. A constructor gone (its
+        // counter lost) or its sector taken (owner[] no longer its side's) fails it. The editor and a skirmish being
+        // made are exempt, as the rest of the build paths are; "unlimited building" is not, since it lifts the
+        // per-sector quantity limits only and says nothing about who holds the sector.
+        bool CanProduce(int ref) const;
+        // Walks every factory and cancels the queue of each whose constructor is gone or whose sector is lost
+        // (a sweep for the hourly pass and the sector-decided hook; see Production.cpp).
+        void CancelLostFactories();
         void Produce(int ref, int hours);        // 0x45FC90, the factory's 0x802D
         bool PopEntry(int ref, ObjectTail& f);    // 0x45FF00
         bool HasRoomFor(int type, int sector, bool players = true) const; // 0x43AC10
@@ -973,6 +1018,9 @@ namespace wow
         std::vector<AiCandidate> aiResource, aiFront;
         std::map<int, std::vector<AiSite>> aiSites;     // by sector
         const std::vector<AiSite>& AiSites(int sector) const;
+        bool moreAiTurrets = false;                     // [Modern] "More computer turrets"
+        mutable std::map<int, std::vector<AiSite>> aiSitesWide;  // the plan with its extra turret sites, by sector
+        std::vector<AiSite> AiWidened(int sector, const std::vector<AiSite>& plan) const;
         int AiSiteObject(int sector, const AiSite& site, int except = -1) const; // 0x440F80
         bool AiFinished(int ref) const;                 // 0x42AA70
         bool AiCanBuildHere(int type, int sector) const;// 0x4423D0
@@ -1012,7 +1060,8 @@ namespace wow
         Click BuildWindowAct(int x, int y, bool down);
         BattleGroup GroupOf(int ref, int previous) const;     // one object's battle group (BattleGroups)
         std::string BuildWindowTip(int hit) const;
-        void CancelAll(int ref);                  // 0x460140, BuildList::CancelAll
+        void CancelAll(int ref);                  // 0x460140, BuildList::CancelAll (a vehicle's factory only)
+        void CancelQueue(int ref);                // every entry of the factory's queue, vehicle or building
         std::vector<int> BuilderLost(int ref) override;
         void SectorDecided(bool playersHold) override;      // (round 618)
         bool Working(int ref) const;              // 0x42A410: its factory has something queued
@@ -1150,6 +1199,9 @@ namespace wow
         // the types of the finished constructions in a sector (both sides'), from the live counters
         std::vector<int> Finished(int sector) const;
         void DrawResourceWidgets(Canvas& canvas) const;   // the Resource view's bars and facility rows (0x41C2E0 mode 3)
+        // MODERN (the owner): the Resource view's bar (its whole height, full or not) at a point in the panels'
+        // space: its kind, 0-2, or -1. A click on one shades the whole map by that resource (as F3-F5 do)
+        int ResourceBarAt(int x, int y) const;
         // The counter placement ("clunting", 0x420160 at world +0x74): each sector's grid of cells (0x428110), cells
         // `size` pixels square over the sector's bounds rounded out, a cell usable when CHI.SPR (GType 0x84) has the
         // sector's number at its corner; 1 usable, 0x81 taken. A search keeps its place in the spiral (`index`).
@@ -1192,8 +1244,13 @@ namespace wow
         void ClearSide(int sector, bool players); // 0x43A250
         void RecomputeOwner(int sector);     // 0x43CA40
         // The battle report (0x421210 at 0x4E9B7C): the sector, the winning and losing sides (0 Human, 1 Martian, 2
-        // none) and whether the game is over (+0x55)
+        // none) and whether the game is over (+0x55). `loser` (+0x6C) is the side that held the sector as the battle
+        // began (docs/BATTLEMAP.md), so a defence held has it the same as the winner: "no winner", 0x41AED0's 0x13D
+        // or 0x13F
         struct BattleReport { int sector = 0, winner = 2, loser = 2; bool gameOver = false; } report;
+        // who held the battle's sector as it began (owner[]'s 0 / 1 / 2), kept when SectorDecided changes the owner
+        // during the battle, so the report's loser (+0x6C) is the holder before it (heldSector 0: owner[] still is)
+        int heldSector = 0, heldBy = 2;
         int battleSector = 0;                // the sector the briefing is for (the world's +0x60)
         std::array<std::unique_ptr<Research>, 2> research; // the local player's, the other side's
         std::set<int> encountered;           // the unit table's +0xAC: types met in battle (set by the battle map)

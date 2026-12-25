@@ -3,32 +3,39 @@
 // game (so their see-through parts mix with what is under them), and every pixel the panels changed is put back
 // on the picture, scaled; the rest of the picture is left as it was, untouched by the scaling.
 #pragma once
+#include "core/Dedither.h"
+#include "core/FrameTimes.h"
+#include "core/RowPool.h"
+#include "core/ScaleFx.h"
+
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <map>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace wow
 {
     // one picture into another of a different size: each pixel the nearest when the target is a whole number of
     // times the source, else the four around it mixed
-    inline void ScaleInto(const uint32_t* src, int sw, int sh, uint32_t* dst, int dw, int dh)
+    inline void PlainScaleInto(const uint32_t* src, int sw, int sh, uint32_t* dst, int dw, int dh)
     {
         if (sw == dw && sh == dh) { std::copy(src, src + size_t(sw) * size_t(sh), dst); return; }
         if (dw % sw == 0 && dh % sh == 0 && dw / sw == dh / sh)
         {
             const int n = dw / sw;
-            for (int y = 0; y < dh; y++)
-            {
+            RowPool::Shared()->For(dh, [&](int y) {
                 const uint32_t* in = src + size_t(y / n) * size_t(sw);
                 uint32_t* out = dst + size_t(y) * size_t(dw);
                 for (int x = 0; x < dw; x++) out[x] = in[x / n];
-            }
+            });
             return;
         }
         // 16.16 steps through the source, sampled at the pixels' middles
         const int64_t stepX = (int64_t(sw) << 16) / dw, stepY = (int64_t(sh) << 16) / dh;
-        for (int y = 0; y < dh; y++)
-        {
+        RowPool::Shared()->For(dh, [&](int y) {      // (on all the processor's threads: a large screen's is millions of pixels)
             int64_t fy = stepY * y + stepY / 2 - 0x8000;
             if (fy < 0) fy = 0;
             const int y0 = std::min(sh - 1, int(fy >> 16)), y1 = std::min(sh - 1, y0 + 1);
@@ -50,7 +57,58 @@ namespace wow
                 };
                 out[x] = 0xFF000000u | mix(16) | mix(8) | mix(0);
             }
+        });
+    }
+
+    // ([Modern] "ScaleFX" and "Dedithering") the game's own enlargements (Menu scale, HUD scale, a zoom) put through
+    // the filters too, before they're enlarged; main sets these from the settings
+    inline bool scaleFxEnlarge = false;
+    inline int ditherEnlarge = 0;
+    constexpr size_t LargePicture = 1000000;     // source pixels
+
+    inline void ScaleInto(const uint32_t* src, int sw, int sh, uint32_t* dst, int dw, int dh)
+    {
+        if ((scaleFxEnlarge || ditherEnlarge > 0) && dw > sw && dh > sh)
+        {
+            // (one filter kept for each source size, so what didn't change isn't worked out again)
+            struct Filters
+            {
+                std::unique_ptr<Dedither> dither;
+                std::unique_ptr<ScaleFx> fx;
+                std::chrono::steady_clock::time_point moved{};    // when most of a large picture last changed
+            };
+            static std::map<std::pair<int, int>, Filters> kept;
+            if (kept.size() > 8) kept.clear();
+            Filters& f = kept[{ sw, sh }];
+            if (ditherEnlarge > 0)
+            {
+                if (!f.dither) f.dither = std::make_unique<Dedither>();
+                src = f.dither->Apply(src, sw, sh, ditherEnlarge);
+            }
+            // a large picture in motion (a map scrolling) is only resized, and upscaled once it has been still a
+            // moment: ScaleFX on the whole of a large screen is too slow to do every frame
+            bool moving = false;
+            if (scaleFxEnlarge && size_t(sw) * size_t(sh) >= LargePicture)
+            {
+                if (!f.fx) f.fx = std::make_unique<ScaleFx>();
+                if (f.fx->Changed(src, sw, sh) > size_t(sw) * size_t(sh) / 2)
+                {
+                    const auto now = std::chrono::steady_clock::now();
+                    const bool first = f.moved == std::chrono::steady_clock::time_point{};
+                    moving = !first && now - f.moved < std::chrono::milliseconds(250);
+                    f.moved = now;
+                }
+            }
+            if (scaleFxEnlarge && !moving)
+            {
+                // made three times the size, then that brought to the size asked
+                if (!f.fx) f.fx = std::make_unique<ScaleFx>();
+                src = f.fx->Apply(src, sw, sh);
+                sw *= ScaleFx::Scale;
+                sh *= ScaleFx::Scale;
+            }
         }
+        PlainScaleInto(src, sw, sh, dst, dw, dh);
     }
 
     // picture: pw x ph, already holding what lies under the panels. draw(pixels, w, h) draws the panels on a
@@ -58,6 +116,7 @@ namespace wow
     template <typename DrawPanels>
     void LayPanels(uint32_t* picture, int pw, int ph, int panelW, int panelH, std::vector<uint32_t>& under, std::vector<uint32_t>& over, DrawPanels draw)
     {
+        const frametimes::Timer timed(frametimes::Panels);
         if (panelW == pw && panelH == ph) { draw(picture, pw, ph); return; }
         const size_t count = size_t(panelW) * size_t(panelH);
         under.resize(count);
@@ -78,13 +137,16 @@ namespace wow
         if (!any) return;
         under.resize(size_t(pw) * size_t(ph));          // (reused for the scaled panels)
         ScaleInto(over.data(), panelW, panelH, under.data(), pw, ph);
-        for (int y = 0; y < ph; y++)
-        {
-            const size_t hy = size_t(int64_t(y) * panelH / ph) * size_t(panelW);
+        // (on all the processor's threads, the columns' places worked out once: this goes over every pixel of the
+        // picture every frame the panels are scaled)
+        std::vector<int> column(static_cast<size_t>(pw));
+        for (int x = 0; x < pw; x++) column[size_t(x)] = int(int64_t(x) * panelW / pw);
+        RowPool::Shared()->For(ph, [&](int y) {
+            const uint8_t* was = changed.data() + size_t(int64_t(y) * panelH / ph) * size_t(panelW);
             uint32_t* out = picture + size_t(y) * size_t(pw);
             const uint32_t* in = under.data() + size_t(y) * size_t(pw);
             for (int x = 0; x < pw; x++)
-                if (changed[hy + size_t(int64_t(x) * panelW / pw)]) out[x] = in[x];
-        }
+                if (was[column[size_t(x)]]) out[x] = in[x];
+        });
     }
 }

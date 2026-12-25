@@ -163,9 +163,8 @@ VsOut VsMain(VsIn i)
 struct PsOut
 {
     float4 colour : SV_Target0;
-#ifndef OBJECTS
-    float ground : SV_Target1;      // (the ground's pass) its depth, for the objects' pass (Ground)
-#endif
+    // (the ground's pass) its depth, for the objects' pass (Ground); (the objects') theirs, for the effects (Fx3D)
+    float ground : SV_Target1;
     float depth : SV_Depth;
 };
 
@@ -241,9 +240,7 @@ PsOut PsMain(VsOut i)
         const float t = horizon <= 0 ? 1.0 : clamp(y / horizon, 0.0, 1.0);
         o.colour.rgb = floor(Channels(skyTop) * (1 - t) + Channels(skyHorizon) * t + 0.5) / 255.0;
         o.depth = 0;
-#ifndef OBJECTS
         o.ground = 0;
-#endif
         return o;
     }
     const Material m = Mats[i.mat];
@@ -253,6 +250,7 @@ PsOut PsMain(VsOut i)
     // the ground nearer: hidden by it; else its order value (Raster3D.h OrderValue: OrderSpan 192, OrderBands 6144)
     if (o.depth <= Ground.Load(int3(int2(i.clip.xy), 0))) discard;
     o.depth = (i.ord.x + clamp(0.5 + (i.ord.y - (z - i.bias)) / 384.0, 0.0, 0.9999)) / 6144.0;
+    o.ground = 1.0 / max(1.0, z);
 #else
     o.ground = o.depth;
 #endif

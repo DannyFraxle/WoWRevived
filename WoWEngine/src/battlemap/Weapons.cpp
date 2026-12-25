@@ -1062,6 +1062,7 @@ namespace wow
                 sh.count = int16_t(count);
                 sh.group = u.group;
                 sh.attacker = u.id;
+                sh.gun = g.type;
                 if (IsGas(e.a)) sh.count = int16_t(e.a == 0x393 ? 240 : e.a == 0x394 ? 480 : 720);   // 0x488D20
             }
             encountered.insert(g.type);     // 0x488C00: the gun's type met, for each shell
@@ -1081,7 +1082,7 @@ namespace wow
         if (s.lift <= 0.0f) lands = true;
         else lands = s.count-- <= 0;
         if (!lands) return false;
-        landings.push_back({ s.size, int(s.x), int(s.y), int(s.lift - -8.0f), s.group, s.attacker, s.type });
+        landings.push_back({ s.size, int(s.x), int(s.y), int(s.lift - -8.0f), s.group, s.attacker, s.type, s.gun });
         return s.count < 0;
     }
 
@@ -1103,7 +1104,9 @@ namespace wow
         // the target's height (+0xC4)
         const int z = g.cls == 1 ? g.tz : random::Rand() % span + g.tz - s;
         const int h = z - land.HeightAtNearest(x, y);
+        lookGun = g.type;
         ImpactAt(w[3], x, y, h, u.group, u.id, g.type);
+        lookGun = 0;
     }
 
     void BattleMap::ImpactAt(int size, int x, int y, int h, int group, int attacker, int weapon)

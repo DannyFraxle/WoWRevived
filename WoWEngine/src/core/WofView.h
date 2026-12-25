@@ -45,6 +45,7 @@ namespace wow
         struct Face
         {
             int32_t p[3][3] = {};
+            double s[3][3] = {};    // the same points unrounded (Faces given the land), else p's
             uint8_t uv[3][2] = {};
             uint8_t light[3] = {};
             bool flat = false, masked = false;
@@ -52,8 +53,16 @@ namespace wow
             size_t texSize = 0;
             int id = -1;        // (the 3D view's) its piece << 16 | its place in the piece: the same face whatever the order
         };
+        // Given `fineLand`, the land it was posed on, each face's `s` is the pose worked without the game's rounding to
+        // whole units (which moves every point by its own amount: the polygons warp as the model moves and turns)
         void Faces(const Landscape::Sun& sun, std::vector<Face>& out, std::span<const PointSource> lights = {},
-                   float wofBrightness = 2.5f, float level = 1.0f) const;
+                   float wofBrightness = 2.5f, float level = 1.0f, const Landscape* fineLand = nullptr) const;
+        // the last pose was at this world point (a 3D view then adds the unit's fraction of a unit to it)
+        bool PosedAt(int x, int y) const { return posed && !stitched && lastX == x && lastY == y; }
+        // MODERN (the 3D view): the world point the last pose was at, and WorldPoint's point of that pose worked
+        // without the game's rounding (false as WorldPoint's, and after a Stitch)
+        std::array<int, 3> PosePoint() const { return { lastX, lastY, lastZ }; }
+        bool SmoothWorldPoint(const Landscape& land, int piece, int vertex, double out[3]) const;
         // MODERN (the 3D view): the move from the last pose to the same pose without the 2D view's camera turn
         // (Transform's -110 about x), upright on the ground: level = q (3 x 3, row by row) x posed + off. The model's
         // parts and guns posed on its points move by its map too. False before a pose, or after a bridge's Stitch
@@ -149,9 +158,11 @@ namespace wow
         // (LevelMap) the last Transform's arguments, and whether a Stitch has moved its points since
         int lastHeading = 0, lastX = 0, lastY = 0, lastZ = 0;
         bool lastUpright = false, posed = false, stitched = false;
-        void LevelWalk(int piece, int ox, int oy, int oz, int32_t mm[9], int32_t tt[3],
-                       std::vector<std::vector<std::array<int32_t, 3>>>& out) const;
+        // the last pose's points worked in full precision; level: without the 2D view's camera turn and upright
+        using SmoothPoints = std::vector<std::vector<std::array<double, 3>>>;
+        void SmoothPose(const Landscape& land, bool level, SmoothPoints& out) const;
+        void SmoothWalk(int piece, const double origin[3], const double mm[9], const double tt[3], SmoothPoints& out) const;
         void FacesOf(const std::vector<std::vector<std::array<int32_t, 3>>>& points, const Landscape::Sun& sun, std::vector<Face>& out,
-                     std::span<const PointSource> lights, float wofBrightness, float level) const;
+                     std::span<const PointSource> lights, float wofBrightness, float level, const SmoothPoints* smoothPoints) const;
     };
 }

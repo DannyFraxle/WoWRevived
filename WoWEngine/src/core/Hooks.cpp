@@ -54,7 +54,7 @@ namespace wow::hooks
             { "hooks", "1" },
             { "record", "game-record 1" },
             { "settings-line", "1" },
-            { "view", "640x480..1920x1080" },
+            { "view", "640x480..3840x2160" },
             { "hud-scale", "50..300" },
             { "tick-hz", "30" },
             { "sectors", "30" },

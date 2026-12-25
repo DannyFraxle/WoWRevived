@@ -23,6 +23,8 @@ and run this again.
   --notes       make only the Discord and Steam notes
   --here        update out/WoWEngine-v<version>/ in place from the build: nothing in it deleted first (what's
                 been added to it stays), no zip and no store notes (packbuild.cmd: a quick build to play from)
+  --clean       only what's needed to play, into out/WoWEngine-v<version>-clean/: no .pdb files, no zip, no store
+                notes, nothing in it deleted first (packbuild.cmd --clean, which also throws the build away)
 """
 import argparse, os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
@@ -39,7 +41,8 @@ def version():
     match = re.search(r'project\s*\(\s*WoWEngine\s+VERSION\s+([0-9.]+)', text)
     if not match:
         sys.exit('Couldn\'t find "project(WoWEngine VERSION x.y.z" in CMakeLists.txt')
-    return match.group(1)
+    suffix = re.search(r'set\s*\(\s*WOWENGINE_VERSION_SUFFIX\s+"([^"]*)"', text)
+    return match.group(1) + (suffix.group(1) if suffix else '')
 
 
 def run(args):
@@ -111,7 +114,7 @@ def find_cmake():
     return None
 
 
-def original_dlls():
+def original_dlls(build_dir=None):
     """(round 558) WoWRevived's Smackw32.dll and _inmm.dll for the release's resources/original: those already there
     (the workflow builds them in), else built from ../WoWPatches with CMake as 32-bit Windows DLLs (Visual Studio's
     generator, -A Win32) into out/build/patches. Exits naming what's missing when they can't be made."""
@@ -119,7 +122,7 @@ def original_dlls():
     if all((there / name).exists() for name in ORIGINAL_DLLS):
         return {}       # (copied with the folder already)
     patches = REPO / 'WoWPatches'
-    build_dir = ROOT / 'out' / 'build' / 'patches'
+    build_dir = build_dir or ROOT / 'out' / 'build' / 'patches'
     cmake = find_cmake()
     if not cmake:
         sys.exit('CMake wasn\'t found (on the PATH, or with Visual Studio\'s C++ tools), so the original game\'s DLLs ('
@@ -266,6 +269,7 @@ def main():
     parser.add_argument('--seven-zip', action='store_true')
     parser.add_argument('--notes', action='store_true')
     parser.add_argument('--here', action='store_true')
+    parser.add_argument('--clean', action='store_true')
     args = parser.parse_args()
 
     ver = version()
@@ -284,9 +288,9 @@ def main():
             sys.exit(f'There\'s no WoWEngine{EXE} in {build_dir}')
         build(preset)
 
-    name = f'WoWEngine-v{ver}' + ('-debug' if args.debug else '')
+    name = f'WoWEngine-v{ver}' + ('-debug' if args.debug else '') + ('-clean' if args.clean else '')
     out = ROOT / 'out' / name
-    if out.exists() and not args.here:
+    if out.exists() and not (args.here or args.clean):
         remove_tree(out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -322,10 +326,11 @@ def main():
     ]
     if MACOS:
         files.append((ROOT / 'readme' / 'README-MACOS.txt', True))   # opening unsigned programs, ffmpeg
-    if WINDOWS:
+    if WINDOWS and not args.clean:
         # the programs' debug information (update 258): a crash's lines in WoWEngine.log name the routines with it
         files.append((build_dir / 'WoWEngine.pdb', False))
         files.append((build_dir / 'WoWLauncher.pdb', False))
+    if WINDOWS:
         files.append((build_dir / ('SDL3d.dll' if args.debug else 'SDL3.dll'), False))
         files.append((build_dir / 'SDL3.dll', False))
     if WINDOWS:
@@ -353,7 +358,7 @@ def main():
         if (ROOT / 'resources' / 'original' / 'WoW_patched.exe').exists():
             # (round 562, the owner: the zip came out as _inmm.dll.zip, its folder _inmm.dll: this loop's name was the
             # release's own, left as the last DLL's) its own names, the release's name kept
-            for dll, path in original_dlls().items():
+            for dll, path in original_dlls(build_dir / 'patches' if args.clean else None).items():
                 shutil.copy2(path, out / 'resources' / 'original' / dll)
                 print('  resources/original/' + dll + ' (built from WoWPatches)')
 
@@ -467,8 +472,8 @@ def main():
         shutil.copytree(ROOT / 'Fractals', out / 'Fractals', dirs_exist_ok=True)
         print('  Campaigns/')
 
-    if args.here:
-        print(f'Updated {out} (no zip: --here)')
+    if args.here or args.clean:
+        print(f'Updated {out} (no zip)')
         return
 
     archive = ROOT / 'out' / (name + '.zip')

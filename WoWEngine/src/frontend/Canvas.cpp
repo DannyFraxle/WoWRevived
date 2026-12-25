@@ -10,7 +10,11 @@
 
 namespace wow
 {
-    void Canvas::Clear(uint32_t colour) { std::fill(pixels, pixels + size_t(width) * height, colour); }
+    void Canvas::Clear(uint32_t colour)
+    {
+        std::fill(pixels, pixels + size_t(width) * height, colour);
+        if (sharpMask.Takes(pixels)) sharpMask.Begin(pixels, width, height);
+    }
 
     void Canvas::DrawTexturedTriangle(const uint8_t* texture, int texW, int texH, const uint32_t* colours,
                                       const TexVertex& a, const TexVertex& b, const TexVertex& c, Blend blend)
@@ -59,6 +63,9 @@ namespace wow
                 for (int ix = x0; ix < x1; ix++)
                     if (src[ix]) dst[ix] = ((colours[src[ix]] >> 1) & 0x7F7F7F) + ((dst[ix] >> 1) & 0x7F7F7F);
             }
+            if (image.width <= SharpMask::IconSize && image.height <= SharpMask::IconSize)
+                for (int ix = x0; ix < x1; ix++)
+                    if (src[ix]) sharpMask.Note(pixels, size_t(y + iy) * width + x + ix);
         }
     }
 
@@ -72,6 +79,54 @@ namespace wow
         if (level == 0)
             if (const Resources::ColourImage* c = res.GetColourFrame(gtype, frame)) { DrawColour(*c, x - g->hotX, y - g->hotY, 0, c->height, blend); return; }
         DrawImage(*image, shade->Level(level), x - g->hotX, y - g->hotY, blend);
+    }
+
+    void Canvas::DrawSpriteAlpha(int gtype, int frame, int x, int y, int alpha)
+    {
+        alpha = std::clamp(alpha, 0, 256);
+        if (alpha == 0) return;
+        if (alpha == 256) { DrawSprite(gtype, frame, x, y); return; }
+        const IndexedImage* image = res.GetFrame(gtype, frame);
+        const ShadeTable* shade = res.ShadeFor(gtype);
+        const GType* g = res.FindGType(gtype);
+        if (!image || !shade || !g) return;
+        auto mix = [alpha](uint32_t s, uint32_t d) {
+            const uint32_t a = uint32_t(alpha), b = 256u - a;
+            const uint32_t rb = (((s & 0xFF00FFu) * a + (d & 0xFF00FFu) * b) >> 8) & 0xFF00FFu;
+            const uint32_t gg = (((s & 0xFF00u) * a + (d & 0xFF00u) * b) >> 8) & 0xFF00u;
+            return (d & 0xFF000000u) | rb | gg;
+        };
+        const int ox = x - g->hotX + originX, oy = y - g->hotY + originY;
+        // (a PNG override in its own colours, its own alpha times this one)
+        if (const Resources::ColourImage* c = res.GetColourFrame(gtype, frame))
+        {
+            for (int r = std::max(0, -oy); r < c->height && oy + r < height; r++)
+            {
+                const uint32_t* src = c->rgba.data() + size_t(r) * size_t(c->width);
+                uint32_t* dst = pixels + size_t(oy + r) * size_t(width);
+                for (int ix = std::max(0, -ox); ix < c->width && ox + ix < width; ix++)
+                {
+                    const uint32_t s = src[ix], a = (s >> 24) * uint32_t(alpha) >> 8;
+                    if (!a) continue;
+                    uint32_t& d = dst[ox + ix];
+                    const uint32_t A = a + (a >> 7), B = 256u - A;
+                    const uint32_t rb = (((s & 0xFF00FFu) * A + (d & 0xFF00FFu) * B) >> 8) & 0xFF00FFu;
+                    const uint32_t gg = (((s & 0xFF00u) * A + (d & 0xFF00u) * B) >> 8) & 0xFF00u;
+                    d = (d & 0xFF000000u) | rb | gg;
+                }
+            }
+            return;
+        }
+        const uint32_t* colours = shade->Level(0);
+        const int x0 = std::max(0, -ox), y0 = std::max(0, -oy);
+        const int x1 = std::min(image->width, width - ox), y1 = std::min(image->height, height - oy);
+        for (int iy = y0; iy < y1; iy++)
+        {
+            const uint8_t* src = image->pixels.data() + size_t(iy) * size_t(image->width);
+            uint32_t* dst = pixels + size_t(oy + iy) * size_t(width) + ox;
+            for (int ix = x0; ix < x1; ix++)
+                if (src[ix]) dst[ix] = mix(colours[src[ix]], dst[ix]);
+        }
     }
 
     // a full-colour picture (rows firstRow on, rows of them): alpha 0 left out, 255 put down, between mixed;
@@ -211,7 +266,11 @@ namespace wow
             const uint8_t* src = image->pixels.data() + size_t(firstRow + r) * image->width;
             uint32_t* dst = pixels + size_t(sy) * width;
             for (int ix = std::max(0, -x); ix < image->width && x + ix < width; ix++)
-                if (src[ix]) dst[x + ix] = colours[src[ix]];
+                if (src[ix])
+                {
+                    dst[x + ix] = colours[src[ix]];
+                    if (image->width <= SharpMask::IconSize && rows <= SharpMask::IconSize) sharpMask.Note(pixels, size_t(sy) * width + x + ix);
+                }
         }
     }
 
@@ -272,7 +331,7 @@ namespace wow
                         int px = x + gx, ax = glyph->atlasX + gx;
                         if (px < 0 || px >= width || ax >= font->AtlasWidth()) continue;
                         uint8_t index = font->AtlasPixel(ax, gy);
-                        if (index) pixels[size_t(py) * width + px] = colours[index];
+                        if (index) { pixels[size_t(py) * width + px] = colours[index]; sharpMask.Note(pixels, size_t(py) * width + px); }
                     }
                 }
                 x += glyph->width + font->Spacing();

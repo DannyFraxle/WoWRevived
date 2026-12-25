@@ -180,7 +180,10 @@ namespace wow
 
     void Resources::SetViewSize(int width, int height)
     {
-        const std::string folder = "dat\\extra\\" + std::to_string(width) + "x" + std::to_string(height) + "\\";
+        // (a size past 1920 x 1080 with no folder of its own takes 1920 x 1080's backgrounds)
+        std::string folder = "dat\\extra\\" + std::to_string(width) + "x" + std::to_string(height) + "\\";
+        if ((width > 1920 || height > 1080) && !vfs.Exists(folder + "humanbd.spr") && !vfs.Exists(folder + "martbd.spr"))
+            folder = "dat\\extra\\1920x1080\\";
         if (folder == sizeFolder) return;
         sizeFolder = folder;
         // (for players' reports: which of the size's backgrounds were found)

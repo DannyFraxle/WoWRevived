@@ -58,6 +58,9 @@ namespace wow
 
         // [Sound\Volume] Master and the per-type volumes, 0-1.
         void SetVolumes(float master, const float typeVolumes[6]);
+        // MODERN: [Sound\Volume] "Unit Speech", 0-1: the volume the units' voices are played at, under Speech and Master
+        void SetUnitSpeechVolume(float v) { unitSpeech = v; }
+        float UnitSpeechVolume() const { return unitSpeech; }
         void SetMinimumAudible(float v) { minimumAudible = v; }
         // [Sound] "Search Libraries First" (0x465EB0): the libraries' entries before loose sound files (SoundLibrary)
         void SetSearchLibrariesFirst(bool on) { library.SetSearchLibrariesFirst(on); }
@@ -129,6 +132,7 @@ namespace wow
         bool fromQueue = false;
         static float Curve(float volume);     // the 128-step decibel table (0x465B20)
         float master = 1.0f, typeVolume[6] = { 1, 1, 1, 1, 1, 1 };
+        float unitSpeech = 0.5f;
         int listenerX = 0, listenerY = 0;
         Border inner{ -320, -200, 320, 200 }, outer{ -640, -400, 640, 400 };
         Border innerAmbient{ -640, -400, 640, 400 }, outerAmbient{ -960, -600, 960, 600 };

@@ -38,6 +38,34 @@ namespace wow::gpu3d
     // software's own picture. Set at each battle's start and from the options menu.
     inline int anisotropy = 1;
 
+    // ([Modern] "3D effects") what shaders/Fx3D.hlsl draws over the scene, in the world's units
+    struct Fx
+    {
+        // (numbered as Fx3D.hlsl's) a heat ray from a to b (age 1 pulsed, 2 frost); a shell or bullet at a, its trail
+        // to b; a glow at a; a burst of rays at a; a fireball at a; a stream of gunfire, lightning, running rings
+        // (age: the line's own strength) or a sticky spray from a to b; a puff of smoke at a; a shock ring round a
+        enum Kind { HeatRay, Tracer, Glow, Burst, Fireball, Gunfire, Bolt, Rings, Spray, Smoke, Shock, Blast };      // (Blast: a muzzle's, from a out to b)
+        Kind kind = Glow;
+        float a[3] = {}, b[3] = {};
+        float ra = 1, rb = 1;           // its radius at each end
+        float rgb[3] = { 1, 1, 1 };
+        float strength = 1;
+        float age = 0;                  // (a burst's, a fireball's) 0 new, 1 gone
+        float seed = 0;
+    };
+    // a coloured light along a line (a point's: b its a), lighting what's within `reach` of it
+    struct FxLight { float a[3] = {}, b[3] = {}; float reach = 100; float rgb[3] = { 1, 1, 1 }; float strength = 1; };
+    // hot air along a line (age under 0), or a blast's ring running out from a (age 0 to 1)
+    struct FxHaze { float a[3] = {}, b[3] = {}; float radius = 10; float strength = 4; float age = -1; float seed = 0; };
+    struct FxScene
+    {
+        std::vector<Fx> items;
+        std::vector<FxLight> lights;    // (the nearest the middle of the view first: only so many are used)
+        std::vector<FxHaze> haze;
+        double time = 0;                // seconds, for what moves
+        bool Empty() const { return items.empty() && lights.empty() && haze.empty(); }
+    };
+
     class Painter final : public r3d::Painter, public Video::Presenter
     {
     public:
@@ -73,6 +101,8 @@ namespace wow::gpu3d
         // true while the layer still holds what was made for `key`; else the caller makes it again: StartLayer,
         // then the Adds. A new Static layer empties the Dynamic one too.
         bool LayerCurrent(Layer layer, uint64_t key) const { return layerKey[layer] == key && layerMade[layer]; }
+        // a picture kept on the card while the Static layer lasts; call right after StartLayer(Dynamic)
+        void Lasting(const uint8_t* px, size_t size);
         void StartLayer(Layer layer, uint64_t key);
         // a triangle in the world; prev (or null: the same) where its corners were at the update before; (ax, ay)
         // the point its distance from the camera is judged by
@@ -89,6 +119,8 @@ namespace wow::gpu3d
                          const r3d::Texture& tex, int anchorX, int anchorY, double bias, const r3d::Order* order = nullptr);
         // the frame's camera and sky; the triangles further than `reach` from (cx, cy) left out
         void SetView(const r3d::Camera& cam, double alpha, double cx, double cy, double reach, uint32_t skyTop, uint32_t skyHorizon);
+        // the effects over the next Draw's picture (only that one)
+        void SetFx(FxScene scene) { fx = std::move(scene); }
         // the scene drawn into a w x h picture at `super` times each way (on the GPU, not yet shown or read)
         bool Draw(int w, int h, int super);
         // the picture Draw made, read back averaged down (waits for the GPU)
@@ -143,11 +175,23 @@ namespace wow::gpu3d
         // the order a triangle's given, else its own point's (an object's with none given)
         static r3d::Order OrderOf(const r3d::Order* given, double ax, double ay, double az);
 
+        // a run of a kept group's vertices and the box round them, so a run out of the camera's view isn't drawn.
+        // Runs keep the order the triangles were added in. lo / hi the corners (where each was and is, a standing
+        // picture's with its reach to the side); alo / ahi their points', for the distance left out
+        struct Chunk { uint32_t first, count; float lo[3], hi[3], alo[2], ahi[2]; };
+        static constexpr float ChunkSpan = 512;         // a run's box no wider than this (the ground's tiles: Walk.cpp)
+        static constexpr uint32_t ChunkMost = 6144;     // ... and no more vertices than this
+        void Bound(Layer layer, Group group, size_t added);     // the last `added` vertices into a run's box
+        struct Frustum { double eye[3]; double n[5][3]; double d[5]; };     // inside: n . (p - eye) + d >= 0
+        bool Seen(const Chunk& c, const Frustum& f) const;
+
         // a GPU buffer and the bytes of it sent so far
         struct Store { SDL_GPUBuffer* buffer = nullptr; size_t capacity = 0, sent = 0; };
         bool Ensure(Store& s, size_t bytes, uint32_t usage);
         bool Targets();
         bool Upload();
+        bool FxInit();
+        bool FxDraw();
         SDL_GPUCommandBuffer* Frame();
 
         SDL_GPUDevice* device = nullptr;
@@ -162,6 +206,17 @@ namespace wow::gpu3d
         SDL_GPUTexture* depth = nullptr;
         SDL_GPUTexture* ground = nullptr;       // (the first pass's second target) the ground's depth, for the objects'
         SDL_GPUSampler* groundSampler = nullptr;
+        SDL_GPUTexture* objectDist = nullptr;   // (the objects' pass's second target) their depth, for the effects
+        // the effects' pipelines (made when first wanted), their picture, the effects for the next Draw
+        SDL_GPUGraphicsPipeline* fxScene = nullptr;
+        SDL_GPUGraphicsPipeline* fxQuad = nullptr;
+        bool fxBroken = false;
+        SDL_GPUTexture* fxColour = nullptr;
+        int fxW = 0, fxH = 0;
+        FxScene fx;
+        // the picture the last Draw ends in (colour, or fxColour), and its size over the picture's
+        SDL_GPUTexture* shown = nullptr;
+        int shownSuper = 1;
         int targetW = 0, targetH = 0;
         SDL_GPUTransferBuffer* upload = nullptr;
         size_t uploadSize = 0;
@@ -197,6 +252,7 @@ namespace wow::gpu3d
         std::vector<Vert> layerVerts[LayerCount];
         uint32_t groupStart[LayerCount][GroupCount + 1] = {};
         std::vector<Vert> groupVerts[LayerCount][GroupCount];      // (while a layer's being made)
+        std::vector<Chunk> chunks[LayerCount][GroupCount];         // each group's runs, in order
         uint64_t layerKey[LayerCount] = {};
         bool layerMade[LayerCount] = {};
         bool layerDirty[LayerCount] = {};

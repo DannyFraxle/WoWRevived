@@ -18,6 +18,7 @@ code each is to be marked `MODERN FIX`. A parity pass must leave them alone. The
 | Music toggle | The Sound Control check box only saves the setting; the music steps read it when they next come round | **In** (191): off stops the track at once, and either way the music step of the map behind the menu is brought forward |
 | Master volume on the music | Master doesn't reach the music's playback | **In** (marked, 191): Master scales the music |
 | CD Music Volume | No control of the CD music's volume | **In** (268): Sound Control's slider under Master, `[Sound\Volume]` "CD Music"; the music plays at Master x it |
+| Unit Speech volume | The units' voices have only the Speech slider, shared with narration and announcements, and come through loud | **In**: Sound Control's slider under Speech, `[Sound\Volume]` "Unit Speech", 50% by default, under Speech and Master |
 | Resolution applied at once | The slider only takes effect after a restart | **In** (192-195): the menus, the other 640 x 480 screens and both maps take the view size at once; the movies are scaled up. See "Resolution" below |
 | Desktop resolution on the first start | (no such thing) | **In** (192): with no `[Screen] Size` yet, the view size is worked out from the desktop's and kept; afterwards the player's choice stands |
 | No 8 / 16-bit colour choice | Two radios in Display Settings; 8-bit doesn't work on modern systems | **In** (191): not offered; `[Modern]` "Original Display Settings" = 1 puts them and the lights toggle back |
@@ -138,6 +139,7 @@ menu (command 0x9004, `FrontEnd::ModernGameplay`), laid out as Display Settings'
 | Enemy bases outlast their HQ | `[Modern]` "Enemy bases outlast their HQ" (266) | off | the next battle |
 | Skip briefings | `[Modern]` "Skip briefings" (266) | off | the next battle |
 | Building from the war map | `[Modern]` "Building from the war map" (294) | off | at once |
+| More computer turrets | `[Modern]` "More computer turrets" | off | at once |
 
 Below the boxes: Difficulty, Computer player, Carrying (round 564) and **Pods and research** (round 577, command
 0x90C1, `FrontEnd::PodsMenu`), then The default settings. Pods and research holds the pods' rows (before a game:
@@ -172,6 +174,13 @@ nothing is ordered and the box at the bottom of the screen says "No free preset 
 placed manually." (EngineText 1576); View map and the battle map's Build List place it as before. In a network match
 the option is the host's, like the other gameplay options; both games place the building alike, and only the
 player who ordered it sees the box.
+
+**More computer turrets.** The computer player builds turrets only on the class 7 sites AI.ojd lists for the sector,
+so once those are full it builds no more. With the option on, up to four extra turret sites are added round each of
+the plan's command, factory, resource and other buildings (`WarMap::AiWidened`), of the turret kinds the plan already
+has there, taken in turn, on ground a building can stand on and clear of the other sites and fences. The plan's own
+sites are filled first. A sector whose plan has no turret gets none. Not in a network match. Turning it off leaves
+standing turrets where they are.
 
 **Unlimited building.** The game keeps a sector to so many of each type (OBJ.ojd record 52, "max per sector":
 20, the turret emplacements 12, the command buildings 1). An item is offered in a factory's or construction
@@ -1450,3 +1459,30 @@ once the engine is complete.
    or a key), whether it's a cheat (off in a network match, as the cheats are) or a game mode of its own (a
    "sandbox" start with no AI), and how the other side's units are drawn and voiced for the wrong side (their
    colours are by side; their speech and sounds are their own faction's files).
+
+## ScaleFX
+
+`[Modern] "ScaleFX"` (Display Settings, **ScaleFX upscaling**; off by default) upscales with Sp00kyFox's ScaleFX
+(core/ScaleFx.h, on the processor) **only what the game draws bigger than standard**: Menu scale or HUD scale above
+100%, and a zoomed-in war map or battle (frontend/PanelLayer.h). At its normal size everything stays pixel for pixel,
+and a larger window or screen alone filters nothing. A large picture that is mostly changing (a zoomed map scrolling) is
+only resized while it moves, and upscaled once it has been still for a quarter of a second. The zoomed war map is not held back so: its ground is
+upscaled once, whole, and kept (core/ScaledMap.h), and only what lies over it is upscaled each time.
+
+## Dedithering
+
+`[Modern] "Dedithering"` (Display Settings; off by default, 1 light, 2 strong) smooths dithered shading. Each pixel is
+mixed with those round it that are close in colour (3 x 3 light, 5 x 5 strong), so outlines stay (core/Dedither.h). It
+makes in-between colours and softens fine, low-contrast detail. Letters and sprites of 64 x 64 or smaller (icons,
+counters, health boxes, small units) are left as they are (core/SharpMask.h). With ScaleFX on, what the game enlarges
+is dedithered before it's upscaled.
+
+## Screen sizes past 1920 x 1080
+
+Display Settings also offers 1920 x 1200, 2560 x 1440, 2560 x 1600 and 3840 x 2160 when the display is that large.
+There is no artwork for them: menu backgrounds are scaled to cover the view (with ScaleFX when that's on), the war map is
+zoomed to fill it (likewise), and the briefing, debriefing, research and CD player sit in the middle as at 1920 x 1080.
+The engine draws on the processor, so the larger sizes take more time a frame. A first start still picks among the
+sizes up to 1920 x 1080.
+
+With "3D smoothing" on, the 3D view's unit pictures are also upscaled by ScaleFX, once each, and kept.

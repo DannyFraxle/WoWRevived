@@ -289,6 +289,84 @@ int main(int argc, char** argv)
             WriteBmp(folder + "/aniso-16.bmp", filtered, v.w, v.h);
         }
     }
+    // ([Modern] "3D effects") every kind of shape, a light and a patch of hot air over the scene from above: the
+    // effects' shaders made and drawn
+    {
+        r3d::Camera cam;
+        cam.x = 480; cam.y = 800; cam.z = 330; cam.yaw = 270; cam.pitch = 38; cam.fov = 70;
+        const int w = 960, h = 640;
+        std::vector<uint32_t> plain(size_t(w) * size_t(h)), lit(plain.size());
+        gpu->Begin(w, h, 2, gen);
+        scene.Draw(*gpu, cam);
+        const bool a = gpu->Finish(plain.data());
+        gpu3d::FxScene fx;
+        fx.time = 3.21;
+        const float rgb[11][3] = { { 1, .3f, .08f }, { 1, .6f, .2f }, { .35f, .6f, 1 }, { 1, .6f, .25f }, { 1, .55f, .2f }, { 1, .6f, .2f },
+                                   { .35f, .6f, 1 }, { 1, .25f, .85f }, { .55f, .62f, .16f }, { .2f, .2f, .2f }, { 1, .85f, .6f } };
+        const float ages[11] = { 0, 0, 0, .2f, .3f, 0, 0, .12f, 0, .2f, .4f };
+        for (int k = 0; k <= gpu3d::Fx::Shock; k++)
+        {
+            gpu3d::Fx f;
+            f.kind = gpu3d::Fx::Kind(k);
+            const bool line = k <= 1 || (k >= 5 && k <= 8);
+            const float x = 230.0f + float(k % 4) * 140.0f, y = 290.0f + float(k / 4) * 130.0f;
+            f.a[0] = x; f.a[1] = y; f.a[2] = 45;
+            f.b[0] = line ? x + 110 : x; f.b[1] = line ? y - 50 : y; f.b[2] = 45;
+            f.ra = f.rb = line ? 6.0f : 34.0f;
+            for (int c = 0; c < 3; c++) f.rgb[c] = rgb[k][c];
+            f.age = ages[k]; f.seed = float(k);
+            fx.items.push_back(f);
+        }
+        gpu3d::FxLight l;
+        l.a[0] = l.b[0] = 420; l.a[1] = l.b[1] = 420; l.a[2] = l.b[2] = 40; l.reach = 160; l.rgb[0] = 0.2f; l.rgb[1] = 1; l.rgb[2] = 0.3f;
+        fx.lights.push_back(l);
+        gpu3d::FxHaze hz;
+        hz.a[0] = 250; hz.a[1] = 330; hz.a[2] = 40; hz.b[0] = 700; hz.b[1] = 330; hz.b[2] = 40; hz.radius = 40; hz.strength = 6;
+        fx.haze.push_back(hz);
+        gpu->Begin(w, h, 2, gen);
+        scene.Draw(*gpu, cam);
+        gpu->SetFx(fx);
+        const bool b = gpu->Finish(lit.data());
+        size_t changed = 0;
+        for (size_t i = 0; i < plain.size(); i++) changed += (plain[i] & 0xFFFFFF) != (lit[i] & 0xFFFFFF);
+        const double pct = 100.0 * double(changed) / double(plain.size());
+        const bool ok = a && b && pct > 3.0 && pct < 90.0;
+        std::printf("%s: 3D effects: %.2f%% of pixels changed\n", ok ? "ok" : "FAILED", pct);
+        if (!ok) failed++;
+        if (!folder.empty())
+        {
+            WriteBmp(folder + "/fx-off.bmp", plain, w, h);
+            WriteBmp(folder + "/fx-on.bmp", lit, w, h);
+        }
+    }
+    // (the owner: "bright and vivid effects stop drawing if there are more than about 5") a shape far down a long list
+    // is drawn as one alone is: the uniform blocks SDL_GPU binds are 4 KB at most
+    {
+        r3d::Camera cam;
+        cam.x = 480; cam.y = 800; cam.z = 330; cam.yaw = 270; cam.pitch = 38; cam.fov = 70;
+        const int w = 480, h = 320;
+        auto draw = [&](int before, std::vector<uint32_t>& px) {
+            gpu3d::FxScene fx;
+            gpu3d::Fx f;
+            f.kind = gpu3d::Fx::Glow;
+            f.a[0] = f.b[0] = 480; f.a[1] = f.b[1] = 400; f.a[2] = f.b[2] = 60;
+            f.ra = f.rb = 40;
+            f.strength = 0;
+            for (int k = 0; k < before; k++) fx.items.push_back(f);
+            f.strength = 1;
+            fx.items.push_back(f);
+            px.assign(size_t(w) * size_t(h), 0);
+            gpu->Begin(w, h, 1, gen);
+            scene.Draw(*gpu, cam);
+            gpu->SetFx(fx);
+            return gpu->Finish(px.data());
+        };
+        std::vector<uint32_t> alone, late;
+        const bool a = draw(0, alone), b = draw(300, late);
+        const bool ok = a && b && alone == late;
+        std::printf("%s: 3D effects: the 301st shape drawn as the 1st\n", ok ? "ok" : "FAILED");
+        if (!ok) failed++;
+    }
     gpu3d::Painter::Shutdown();
     SDL_Quit();
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);

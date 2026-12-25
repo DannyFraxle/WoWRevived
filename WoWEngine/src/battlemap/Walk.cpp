@@ -11,7 +11,10 @@
 // come out as cut-outs facing the way the original camera looked, the trick the sprite games of that time used too.
 // Nothing here touches the battle's state: walking is a view of a paused battle.
 #include <atomic>
+#include "core/FrameTimes.h"
 #include "battlemap/BattleMap.h"
+#include "core/ScaleFx.h"
+#include "core/Smooth3D.h"
 #include "core/Station.h"
 
 #include <algorithm>
@@ -613,6 +616,7 @@ namespace wow
         walk.sprites.clear();
         walk.faces.clear();
         walk.levels.clear();
+        walk.bigPictures.clear();
         walk.iobMeshes.clear();
         walk.litStatic.clear(); walk.litDynamic.clear();
         walk.orderChecked = false; walk.orderWrong.clear();
@@ -652,9 +656,8 @@ namespace wow
     // the ground's own picture, less its shadow (a pixel the ground's own, only darker), cropped to what's left
     // a standing thing's picture: the pixels drawn alone that differ from the ground's (shadows left out), cropped,
     // its point at (BoxW / 2, BoxH * 2 / 3) of the box
-    void BattleMap::WalkKeep(float x, float y, const std::vector<uint32_t>& full, const std::vector<uint32_t>& bare)
+    void BattleMap::WalkKeep(float x, float y, const std::vector<uint32_t>& full, const std::vector<uint32_t>& bare, int BoxW, int BoxH)
     {
-        constexpr int BoxW = Walk::BoxW, BoxH = Walk::BoxH;
         Walk::Sprite sp;
         int x0 = BoxW, y0 = BoxH, x1 = -1, y1 = -1;
         std::vector<uint32_t> px(full.size(), 0);
@@ -850,7 +853,8 @@ namespace wow
                 {
                     if (o.unit != int(i)) continue;
                     if (o.wof) any |= !o.wof->Shadow();
-                    else if (o.model) { any = true; const IobMesh* m = WalkIobMesh(o.model); all = all && m && m->ok; }
+                    // (a box is a terrace's stand-in: a building's part as one is stretched out of shape)
+                    else if (o.model) { any = true; const IobMesh* m = WalkIobMesh(o.model); all = all && m && m->ok && !m->box; }
                 }
                 if (any && all)
                 {
@@ -878,19 +882,41 @@ namespace wow
                         if (o.wof) parts += o.wof->Shadow() ? " wof-shadow" : " wof";
                         else if (o.model) { const IobMesh* m = WalkIobMesh(o.model); parts += m && m->ok ? " iob-fits" : " iob-no-fit"; }
                         else parts += " sprite";
+                        if (o.model)
+                        {
+                            const IobMesh* m = WalkIobMesh(o.model);
+                            parts += "(" + std::to_string(m ? m->faces.size() : 0) + " faces, " + std::to_string(o.model->model.patches.size()) +
+                                     " patches, " + walk.iobSource[o.model] + ")";
+                        }
                     }
+                    parts += " at " + std::to_string(int(u.x)) + "," + std::to_string(int(u.y));
                     int gtype = -1, gclass = -1;
                     if (setup.units) if (auto t = setup.units->find(u.type); t != setup.units->end()) { gtype = t->second.field28; if (const GType* g = res.FindGType(gtype)) gclass = g->gclass; }
                     SDL_Log("Walk about: unit type %d (%s, graphic %d class %d) drawn as a picture; its parts:%s", u.type, RideTypeName(u.type).c_str(), gtype, gclass, parts.empty() ? " none in the view" : parts.c_str());
                 }
             }
+            // (the owner: "half of the houses of parliament are missing") a building's parts reach past the usual box
+            // (Parliament, the factories), so its box is grown to hold all of its models' pictures
+            int boxW = Walk::BoxW, boxH = Walk::BoxH;
+            const int sy = land.ProjectY(int(u.y), land.HeightAt(int(u.x), int(u.y)));
+            for (const ViewObject& o : objects)
+            {
+                if (o.unit != int(i) || !o.model) continue;
+                const IobMesh* m = WalkIobMesh(o.model);
+                if (!m) continue;
+                constexpr int Spare = 32;       // the picture's own first column and row, not at its patches' (0, 0)
+                const int left = o.x - IsoObject::HalfWidth(o.model->model) - Spare, right = left + m->picture.width + 2 * Spare;
+                const int top = o.y + IsoObject::OffsetY(o.model->model) - Spare, bottom = top + m->picture.height + 2 * Spare;
+                boxW = std::max(boxW, 2 * std::max(int(u.x) - left, right - int(u.x)));
+                boxH = std::max({ boxH, (sy - top) * 3 / 2 + 3, (bottom - sy) * 3 + 3 });
+            }
             const uint64_t captureStarted = SDL_GetTicksNS();
             captureUnit = int(i);
-            CaptureAlone(int(u.x), int(u.y), Walk::BoxW, Walk::BoxH, full, bare);
+            CaptureAlone(int(u.x), int(u.y), boxW, boxH, full, bare);
             captureUnit = -1;
             walk.captureNs += SDL_GetTicksNS() - captureStarted;
             const size_t had = walk.sprites.size();
-            WalkKeep(u.x, u.y, full, bare);
+            WalkKeep(u.x, u.y, full, bare, boxW, boxH);
             if (walk.sprites.size() > had) walk.sprites.back().unit = int(i);
         }
         WalkModels(-1);     // (the owner: "bridges seem to be missing") the bridges, made again with the units: one can go
@@ -909,7 +935,9 @@ namespace wow
     {
         if (!setup.units || !setup.weapons) return;
         int firing = 0;     // (WOWENGINE_WALK_WHY) the beams drawn, the last from (lastX, lastY) to (lastTx, lastTy)
-        int lastX = 0, lastY = 0, lastTx = 0, lastTy = 0;
+        int lastX = 0, lastY = 0, lastTx = 0, lastTy = 0, lastType = 0;
+        walk.fxBeams.clear();
+        const bool fxReplace = WalkFxReplace();
         for (size_t ui = 0; ui < units.size(); ui++)
         {
             const Unit& u = units[ui];
@@ -951,7 +979,7 @@ namespace wow
                 for (int i = 0; i < 4; i++) frames[i] = int(double(int64_t(gt->second.counterFrame) * 16 + i) + g.beamPhase);
                 g.beamPhase = g.beamPhase + 4.0f;
                 if (g.beamPhase == 16.0f) g.beamPhase = 0;
-                firing++; lastX = g.x; lastY = g.y; lastTx = g.tx; lastTy = g.ty;
+                firing++; lastType = g.type; lastX = g.x; lastY = g.y; lastTx = g.tx; lastTy = g.ty;
                 if (!upMade) { up = WalkUpright(int(ui)); upMade = true; }
                 double ax = g.x, ay = g.y, az = g.z;
                 up.Move(ax, ay, az);
@@ -959,6 +987,9 @@ namespace wow
                 double dx = bx - ax, dy = by - ay, dz = bz - az;
                 double len = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (!(len > 1e-6)) continue;
+                if (setup.effects3D > 0)
+                    walk.fxBeams.push_back({ { float(ax), float(ay), float(az) }, { float(bx), float(by), float(bz) }, g.type, uint32_t(u.id) * 16u + uint32_t(gi) });
+                if (fxReplace) continue;        // (the shader's effect stands for the battle's own picture)
                 // the rockets' and mortars': their record's reach (plus 0 to 4, from the gun and the update), not the target
                 if ((g.cls == 1 || g.cls == 2) && w != setup.weapons->end())
                     if (const int reach = int16_t(w->second[7]) + int((uint32_t(g.flashFrame) * 2654435761u + uint32_t(ticks) * 40503u + uint32_t(g.type)) >> 29) % 5; reach > 0)
@@ -1033,7 +1064,7 @@ namespace wow
                             }
             }
         }
-        if (firing > 0 && std::getenv("WOWENGINE_WALK_WHY")) SDL_Log("Walk about: %d guns' firing drawn in 3D (tick %d), the last from %d,%d to %d,%d", firing, ticks, lastX, lastY, lastTx, lastTy);
+        if (firing > 0 && std::getenv("WOWENGINE_WALK_WHY")) SDL_Log("Walk about: %d guns' firing drawn in 3D (tick %d), the last from %d,%d to %d,%d (type %d)", firing, ticks, lastX, lastY, lastTx, lastTy, lastType);
     }
 
     bool BattleMap::WalkKeyHeld(int key, bool orbit)
@@ -1171,7 +1202,7 @@ namespace wow
             CaptureAlone(int(p.x), int(p.y), Walk::BoxW, Walk::BoxH, full, bare);
             captureOneProp = -1;
             const size_t had = walk.sprites.size();
-            WalkKeep(p.x, p.y, full, bare);
+            WalkKeep(p.x, p.y, full, bare, Walk::BoxW, Walk::BoxH);
             for (size_t k = had; k < walk.sprites.size(); k++) { walk.sprites[k].crossed = true; walk.sprites[k].prop = int(i); }
         }
     }
@@ -1181,11 +1212,42 @@ namespace wow
     // battle's 50% blend) drawn half over what's behind them, after everything solid
     void BattleMap::WalkEffects()
     {
+        const bool fxReplace = WalkFxReplace();
+        // (the owner: "the escape arrows are missing in the 3d view") the retreat arrows: plain pictures, no effect's,
+        // standing at their points
+        int arrowSprite = 0;
+        if (auto u = setup.units->find(0x3DB); u != setup.units->end()) arrowSprite = u->second.field28;
         for (const ViewObject& o : objects)
         {
+            if (arrowSprite && o.sprite == arrowSprite && o.effect < 0 && o.unit < 0 && o.prop < 0)
+            {
+                const IndexedImage* image = res.GetFrame(o.sprite, o.frame);
+                const GType* g = res.FindGType(o.sprite);
+                const ShadeTable* shade = ShadeFor(o);
+                if (!image || !g || !shade || shade->Levels() <= 0 || image->width <= 0 || image->height <= 0) continue;
+                const uint32_t* colours = shade->Level(std::clamp(o.level >= 0 ? o.level : 0, 0, shade->Levels() - 1));
+                Walk::Sprite sp;
+                sp.w = image->width; sp.h = image->height;
+                sp.ax = g->hotX; sp.ay = g->hotY;
+                sp.px.assign(size_t(sp.w) * size_t(sp.h), 0);
+                for (size_t k = 0; k < sp.px.size(); k++)
+                    if (const uint8_t c = image->pixels[k]; c) sp.px[k] = 0xFF000000u | (colours[c] & 0xFFFFFF);
+                const int ay = o.key - 1;       // (SetUpReinforcements' key: its point's y + 1)
+                sp.x = float(o.x); sp.y = float(ay); sp.z = float(land.HeightAt(o.x, ay));
+                sp.key = int64_t(3) << 32 | int64_t(o.x) << 16 | int64_t(ay);
+                walk.sprites.push_back(std::move(sp));
+                continue;
+            }
             if (!o.sprite || o.effect < 0 || size_t(o.effect) >= effects.size()) continue;
             const Effect& e = effects[size_t(o.effect)];
             if (!e.alive) continue;
+            // ("3D effects" in their place) no picture of the shells and fires the shader draws; the gas clouds'
+            // and the air bombs' stay
+            if (fxReplace)
+            {
+                Walk::FxHot hot;
+                if (e.kind == EffectKind::Shell ? !IsGas(e.type) && (e.gun < 1003 || e.gun > 1005) : WalkFxHot(o, hot) || WalkFxSoft(o, hot)) continue;
+            }
             const int frame = e.counter >> 8;
             const IndexedImage* image = res.GetFrame(o.sprite, frame);
             const GType* g = res.FindGType(o.sprite);
@@ -1341,8 +1403,10 @@ namespace wow
             const Unit& u = units[size_t(o.unit)];
             if (!u.started || u.hidden || u.under || (walk.battleview && u.fogged)) continue;
             faces.clear();
-            o.wof->Faces(sun, faces);
+            o.wof->Faces(sun, faces, {}, 2.5f, 1.0f, &land);
+            const std::array<double, 2> fine = WalkFraction(o.unit);
             const Upright up = WalkUpright(o.unit);     // (upright, as the models are)
+            const std::array<double, 3> shift = WalkPartShift(o.unit, o.wof);
             for (const WofInstance::Face& f : faces)
             {
                 if (!f.tex || f.texSize < 256) continue;
@@ -1366,8 +1430,9 @@ namespace wow
                 sf.tex = r3d::Texture{ pic->data(), 256, int(pic->size() / 256), true };
                 for (int k = 0; k < 3; k++)
                 {
-                    double px = f.p[k][0], py = f.p[k][1], pz = f.p[k][2];
+                    double px = f.s[k][0] + shift[0], py = f.s[k][1] + shift[1], pz = f.s[k][2] + shift[2];
                     up.Move(px, py, pz);
+                    px += fine[0]; py += fine[1];
                     sf.v[k].x = px; sf.v[k].y = py;
                     sf.v[k].z = WalkGround(float(px), float(py));     // (on the ground under it)
                     sf.v[k].u = f.uv[k][0] + 0.5; sf.v[k].v = f.uv[k][1] + 0.5;
@@ -1379,35 +1444,12 @@ namespace wow
         }
     }
 
-    // (the owner: night lighting) the sky at the battle's hour: by day the ambient light's blue and haze (as before);
-    // towards night (the hour's fourth float, flt_4DA768: 1 at night, 0 by day) the land's own shade table's colours
-    // nearest that blue and haze, taken a quarter and a third of the way up its levels, so the night's tint (the
-    // green) and darkness are the sky's too
+    // (the owner: "can the areas outside the map be black not light blue") the sky, all that is not the ground: black,
+    // by day and night alike. (Before, the ambient light's blue and a pale haze, turned towards the land's night
+    // colours at night.)
     void BattleMap::WalkSky(uint32_t& top, uint32_t& haze) const
     {
-        const float light = std::clamp(sun.ambient + sun.strength * 0.5f, 0.15f, 1.0f);
-        top = Mix(0xFF0A0F1Eu, 0xFF5A82B4u, light);
-        haze = Mix(0xFF1E1E28u, 0xFFB4C3CDu, light);
-        const float night = setup.dayTime ? std::clamp(setup.dayTime->sets[0].f[3], 0.0f, 1.0f) : 0.0f;
-        const int n = table.Levels();
-        if (n <= 0 || night <= 0) return;
-        const uint32_t* bright = table.Level(n - 1);
-        auto nearest = [&](uint32_t want) {
-            int best = 0; long bestD = LONG_MAX;
-            for (int i = 1; i < 256; i++)
-            {
-                const uint32_t c = bright[i];
-                const long dr = long((c >> 16) & 255) - long((want >> 16) & 255), dg = long((c >> 8) & 255) - long((want >> 8) & 255), db = long(c & 255) - long(want & 255);
-                const long d = dr * dr + dg * dg + db * db;
-                if (d < bestD) { bestD = d; best = i; }
-            }
-            return best;
-        };
-        static thread_local const ShadeTable* found = nullptr;
-        static thread_local int topIndex = 0, hazeIndex = 0;
-        if (found != &table) { topIndex = nearest(0x5A82B4u); hazeIndex = nearest(0xB4C3CDu); found = &table; }
-        top = Mix(top, 0xFF000000u | (table.Level(n / 10)[topIndex] & 0xFFFFFF), night);
-        haze = Mix(haze, 0xFF000000u | (table.Level(n / 6)[hazeIndex] & 0xFFFFFF), night);
+        top = haze = 0xFF000000u;
     }
 
     r3d::Texture BattleMap::WalkGroundTexture() const
@@ -1444,9 +1486,19 @@ namespace wow
         }
     }
 
+    bool BattleMap::WalkGpuWanted() const
+    {
+        return (setup.walkGpu || setup.effects3D > 0 || std::getenv("WOWENGINE_WALK_GPU")) && !std::getenv("WOWENGINE_WALK_SOFTWARE");
+    }
+
+    bool BattleMap::WalkFxReplace() const
+    {
+        return setup.effects3D == 2 && WalkGpuWanted() && gpu3d::Painter::Get() != nullptr;
+    }
+
     bool BattleMap::WalkLive() const
     {
-        if (!setup.walkGpu && !std::getenv("WOWENGINE_WALK_GPU")) return false;
+        if (!setup.walkGpu && setup.effects3D <= 0 && !std::getenv("WOWENGINE_WALK_GPU")) return false;
         const gpu3d::Painter* gpu = gpu3d::Painter::Get();
         return gpu && gpu->Attached();
     }
@@ -1454,6 +1506,7 @@ namespace wow
     void BattleMap::WalkRefresh()
     {
         const uint64_t refreshStarted = SDL_GetTicksNS();
+        frametimes::Timer rebuild(frametimes::RebuildUnits);
         walk.since = 0;
         walk.faceLights = FaceLights();
         walk.captureNs = 0;
@@ -1530,6 +1583,7 @@ namespace wow
             WalkUnits(full, bare);
         }
         const uint64_t unitsMade = SDL_GetTicksNS();
+        rebuild.Next(frametimes::RebuildRest);
         WalkEffects();
         WalkShadows();
         WalkShade(false);
@@ -1538,7 +1592,10 @@ namespace wow
             // (step 2) how often the remaking can be: its time, averaged, kept to an eighth of each second
             const double ms = double(SDL_GetTicksNS() - refreshStarted) / 1e6;
             walk.cost = walk.cost <= 0 ? ms : walk.cost * 0.8 + ms * 0.2;
-            const int every = std::clamp(int(std::ceil(walk.cost * 30.0 / 125.0)), 1, 8);
+            // (made rarer at once, but oftener only when clearly there's room: a time on the boundary would otherwise
+            // turn it back and forth, and the units' pace between two remakings with it, seen as a pulsing)
+            int every = std::clamp(int(std::ceil(walk.cost * 30.0 / 125.0)), 1, 8);
+            if (every < walk.every) every = std::min(walk.every, std::clamp(int(std::ceil(walk.cost * 1.25 * 30.0 / 125.0)), 1, 8));
             if (every != walk.every && WalkLive())
             {
                 SDL_Log("Walk about GPU: the units made again every %d updates (%.1f ms each), the frames between drawn between", every, walk.cost);
@@ -1598,7 +1655,8 @@ namespace wow
         if (W <= 0 || H <= 0 || walk.texW <= 0) return false;
         // (round 550) the camera as it is now (riding, it moves with the unit between frames drawn)
         const r3d::Camera cam = PoseCamera(ViewPose(W, H), W);
-        // a unit under the mouse: the nearest whose middle (its point, a little up) is within its size on the screen
+        // a unit under the mouse: the one whose drawn body the mouse is nearest the middle of (a vehicle before a
+        // building, whose box is large)
         double r[3], u[3], f[3];
         cam.Axes(r, u, f);
         double best = 1e300;
@@ -1607,14 +1665,11 @@ namespace wow
             const Unit& un = units[i];
             if (!un.started || un.hidden || un.under || int(i) == walk.ride) continue;
             if (walk.battleview && un.fogged) continue;
-            const double z = land.HeightAt(int(un.x), int(un.y));
-            const double half = std::max(12, Selectable(un));
-            double sx, sy, d, ex, ey, ed;
-            if (!cam.Project(un.x, un.y, z + half * 0.5, W, H, sx, sy, d)) continue;
-            if (!cam.Project(un.x + r[0] * half, un.y + r[1] * half, z + half * 0.5 + r[2] * half, W, H, ex, ey, ed)) continue;
-            const double reach = std::max(6.0, std::hypot(ex - sx, ey - sy));
-            const double off = std::hypot(px - sx, py - sy);
-            if (off <= reach && off / reach < best) { best = off / reach; wx = un.x; wy = un.y; if (unit) *unit = int(i); }
+            double cx, cy, hw, hh;
+            if (!WalkUnitRect(un, cam, W, H, cx, cy, hw, hh)) continue;
+            const double off = std::max(std::abs(px - cx) / hw, std::abs(py - cy) / hh);
+            const double score = off + (un.vehicle ? 0.0 : 1.0);
+            if (off <= 1.0 && score < best) { best = score; wx = un.x; wy = un.y; if (unit) *unit = int(i); }
         }
         if (best < 1e300) return true;
         // else along the ray from the eye through the pixel to the ground
@@ -1985,10 +2040,67 @@ namespace wow
         const int W = walk.lastW, H = walk.lastH;
         if (W <= 0 || H <= 0) return false;
         const r3d::Camera cam = PoseCamera(ViewPose(W, H), W);
-        const double z = land.HeightAt(int(u.x), int(u.y)) + std::max(12, Selectable(u)) * 0.5;   // (its middle, as WalkPick)
-        double x, y, d;
-        if (!cam.Project(u.x, u.y, z, W, H, x, y, d)) return false;
+        double x, y, hw, hh;
+        if (!WalkUnitRect(u, cam, W, H, x, y, hw, hh)) return false;
         sx = int(std::lround(x)); sy = int(std::lround(y));
+        return true;
+    }
+
+    bool BattleMap::WalkUnitRect(const Unit& u, const r3d::Camera& cam, int W, int H, double& cx, double& cy, double& hw, double& hh) const
+    {
+        if (walk.bodiesGen != walk.gpuDynamicGen)
+        {
+            walk.bodiesGen = walk.gpuDynamicGen;
+            walk.bodies.clear();
+            auto add = [&](int64_t key, double x, double y, double z) {
+                const float p[3] = { float(x), float(y), float(z) };
+                auto [it, fresh] = walk.bodies.try_emplace(key, Walk::Body{ { p[0], p[1], p[2] }, { p[0], p[1], p[2] } });
+                if (!fresh)
+                    for (int k = 0; k < 3; k++) { it->second.lo[k] = std::min(it->second.lo[k], p[k]); it->second.hi[k] = std::max(it->second.hi[k], p[k]); }
+            };
+            // (the units' are after the props'; a gun's beam, id 0x70000000 up, reaches to its target: not its body)
+            for (size_t i = walk.staticFaces; i < walk.faces.size(); i++)
+            {
+                const Walk::ModelFace& m = walk.faces[i];
+                if (m.unit < 0 || m.key < 0 || m.id >= 0x70000000) continue;
+                for (const r3d::Vertex& v : m.v) add(m.key, v.x, v.y, v.z);
+            }
+            // a unit drawn as a picture: what of it isn't clear
+            for (size_t i = walk.staticSprites; i < walk.sprites.size(); i++)
+            {
+                const Walk::Sprite& sp = walk.sprites[i];
+                if (sp.unit < 0 || sp.key < 0 || sp.half || sp.px.size() < size_t(sp.w) * size_t(sp.h)) continue;
+                int l = sp.w, t = sp.h, r = -1, b = -1;
+                for (int y = 0; y < sp.h; y++)
+                    for (int x = 0; x < sp.w; x++)
+                        if (sp.px[size_t(y) * size_t(sp.w) + size_t(x)] >> 24) { l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); b = std::max(b, y); }
+                if (r < 0) continue;
+                const double half = std::max(1.0, (r - l + 1) * 0.5), mid = (l + r + 1) * 0.5 - sp.ax;
+                // (it faces the camera: as wide every way round)
+                const double reach = std::abs(mid) + half;
+                add(sp.key, sp.x - reach, sp.y - reach, double(sp.z) + sp.ay - (b + 1));
+                add(sp.key, sp.x + reach, sp.y + reach, double(sp.z) + sp.ay - t);
+            }
+        }
+        // (nothing drawn of it: a square over its point, as before)
+        const double size = std::max(12, Selectable(u));
+        const double ground = land.HeightAt(int(u.x), int(u.y));
+        double lo[3] = { u.x - size * 0.5, u.y - size * 0.5, ground }, hi[3] = { u.x + size * 0.5, u.y + size * 0.5, ground + size };
+        if (auto it = walk.bodies.find(u.id); it != walk.bodies.end())
+            for (int k = 0; k < 3; k++) { lo[k] = it->second.lo[k]; hi[k] = it->second.hi[k]; }
+        double d;
+        if (!cam.Project((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5, W, H, cx, cy, d)) return false;
+        double x0 = cx, x1 = cx, y0 = cy, y1 = cy;
+        for (int c = 0; c < 8; c++)
+        {
+            double sx, sy;
+            if (!cam.Project(c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2], W, H, sx, sy, d)) continue;
+            x0 = std::min(x0, sx); x1 = std::max(x1, sx); y0 = std::min(y0, sy); y1 = std::max(y1, sy);
+        }
+        cx = (x0 + x1) * 0.5; cy = (y0 + y1) * 0.5;
+        // (never smaller than can be hit, nor than the brackets' corners need)
+        hw = std::max(10.0, (x1 - x0) * 0.5);
+        hh = std::max(10.0, (y1 - y0) * 0.5);
         return true;
     }
 
@@ -2147,13 +2259,9 @@ namespace wow
         {
             if (!un.started || un.hidden || un.under) continue;
             if ((!Mine(un) && !setup.mat) || un.group < 0 || size_t(un.group) >= selected.size() || !selected[size_t(un.group)]) continue;
-            const double z = land.HeightAt(int(un.x), int(un.y));
-            const double half = std::max(12, Selectable(un));
-            double sx, sy, d, ex, ey, ed;
-            if (!cam.Project(un.x, un.y, z + half * 0.5, W, H, sx, sy, d)) continue;
-            if (!cam.Project(un.x + r[0] * half, un.y + r[1] * half, z + half * 0.5 + r[2] * half, W, H, ex, ey, ed)) continue;
-            const int h = std::max(10, int(std::hypot(ex - sx, ey - sy)));
-            const int l = int(sx) - h, t = int(sy) - h, rr = int(sx) + h, b = int(sy) + h;
+            double cx, cy, hw, hh;
+            if (!WalkUnitRect(un, cam, W, H, cx, cy, hw, hh)) continue;
+            const int l = int(cx - hw), t = int(cy - hh), rr = int(cx + hw), b = int(cy + hh);
             canvas.DrawSprite(5, 0, l + 8, t + 8);
             canvas.DrawSprite(5, 1, rr - 8, t + 8);
             canvas.DrawSprite(5, 2, l + 8, b - 8);
@@ -2561,6 +2669,43 @@ namespace wow
         return up;
     }
 
+    std::array<double, 2> BattleMap::WalkFraction(int unit) const
+    {
+        if (unit < 0 || size_t(unit) >= units.size()) return { 0, 0 };
+        const Unit& u = units[size_t(unit)];
+        const int x = int(u.x), y = int(u.y);
+        if (!u.wof || !u.wof->PosedAt(x, y)) return { 0, 0 };
+        return { double(u.x) - x, double(u.y) - y };
+    }
+
+    // (the owner: "the unit gun turrets seem to wobble as the unit moves") a part is posed at a whole world point of
+    // its own (BattleMap::PoseParts: its unit's rounded point, or its offset cut to whole units), so with only the
+    // unit's fraction added it moved up to a unit against the hull from one update to the next. It's put back where
+    // the unrounded hull holds it
+    std::array<double, 3> BattleMap::WalkPartShift(int unit, const WofInstance* part) const
+    {
+        if (unit < 0 || size_t(unit) >= units.size()) return { 0, 0, 0 };
+        const Unit& u = units[size_t(unit)];
+        if (!u.wof || part == u.wof) return { 0, 0, 0 };
+        for (const Attached& p : u.attached)
+        {
+            if (p.wof != part) continue;
+            const std::array<int, 3> posed = part->PosePoint();
+            const std::array<double, 2> fine = WalkFraction(unit);
+            if (p.piece >= 0)
+                if (double at[3]; u.wof->SmoothWorldPoint(land, p.piece, p.vertex, at))
+                    return { at[0] - posed[0], at[1] - posed[1], at[2] - posed[2] };
+            // at its offset turned with the unit: that point unrounded, and the ground's rise from the unit to it
+            // taken from the 3D view's ground (the game's whole heights step)
+            const double a = double(u.heading & 0xFFF) * 2.0 * Pi / 4096.0, c = std::cos(a), s = std::sin(a);
+            const double x = double(u.x) + p.ox * c - p.oy * s, y = double(u.y) + p.ox * s + p.oy * c;
+            const double z = double(u.wof->PosePoint()[2]) + p.oz
+                           + double(WalkGround(float(x), float(y))) - double(WalkGround(u.x, u.y));
+            return { x - fine[0] - posed[0], y - fine[1] - posed[1], z - posed[2] };
+        }
+        return { 0, 0, 0 };
+    }
+
     void BattleMap::WalkModels(int unit)
     {
         // (the owner: units "at an angle") every part stood upright with the unit's model. unit -1: the models that
@@ -2582,7 +2727,9 @@ namespace wow
             }
             faces.clear();
             // lit as the battle lights it: its lights (the lamps, the flashes, the fires) and its fog level
-            o.wof->Faces(sun, faces, walk.faceLights, setup.wofBrightness, float(o.bright) * (1.0f / 255.0f));
+            o.wof->Faces(sun, faces, walk.faceLights, setup.wofBrightness, float(o.bright) * (1.0f / 255.0f), &land);
+            const std::array<double, 2> fine = WalkFraction(unit);
+            const std::array<double, 3> shift = WalkPartShift(unit, o.wof);
             Upright up = unitUp;
             if (unit < 0) up.ok = o.wof->LevelMap(land, up.q, up.off);
             // (the owner: "some units textures flicker as they move around") faces in one plane (a marking over the
@@ -2591,20 +2738,26 @@ namespace wow
             std::map<std::array<int64_t, 4>, int> planes;
             r3d::Order order = WalkOrderOf(o);
             const size_t firstFace = walk.faces.size();
+            // (the owner: "bridge objects seem to overlap the larger units if they are next to them") a bridge is
+            // ground to stand on: by the battle's order a whole segment went over a unit beside it
+            bool deck = false;
+            if (unit < 0)
+                for (const BridgeLink& b : bridgeLinks)
+                    deck = deck || std::find(b.segments.begin(), b.segments.end(), o.wof) != b.segments.end();
             for (const WofInstance::Face& f : faces)
             {
                 Walk::ModelFace m;
                 m.id = (o.part + 1) << 24 ^ f.id;      // (its part: the objects are sorted again as they move)
                 {
-                    const double ax = f.p[1][0] - f.p[0][0], ay = f.p[1][1] - f.p[0][1], az = f.p[1][2] - f.p[0][2];
-                    const double bx = f.p[2][0] - f.p[0][0], by = f.p[2][1] - f.p[0][1], bz = f.p[2][2] - f.p[0][2];
+                    const double ax = f.s[1][0] - f.s[0][0], ay = f.s[1][1] - f.s[0][1], az = f.s[1][2] - f.s[0][2];
+                    const double bx = f.s[2][0] - f.s[0][0], by = f.s[2][1] - f.s[0][1], bz = f.s[2][2] - f.s[0][2];
                     double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
                     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
                     if (len > 1e-9)
                     {
                         nx /= len; ny /= len; nz /= len;
                         if (nx < 0 || (nx == 0 && (ny < 0 || (ny == 0 && nz < 0)))) { nx = -nx; ny = -ny; nz = -nz; }
-                        const double d = nx * f.p[0][0] + ny * f.p[0][1] + nz * f.p[0][2];
+                        const double d = nx * f.s[0][0] + ny * f.s[0][1] + nz * f.s[0][2];
                         const std::array<int64_t, 4> key{ std::llround(nx * 50), std::llround(ny * 50), std::llround(nz * 50), std::llround(d / 2.0) };
                         m.bias = 0.5 * double(planes[key]++);
                     }
@@ -2617,8 +2770,10 @@ namespace wow
                 int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
                 for (int k = 0; k < 3; k++)
                 {
-                    m.v[k].x = f.p[k][0]; m.v[k].y = f.p[k][1]; m.v[k].z = f.p[k][2];
+                    m.v[k].x = f.s[k][0]; m.v[k].y = f.s[k][1]; m.v[k].z = f.s[k][2];
+                    m.v[k].x += shift[0]; m.v[k].y += shift[1]; m.v[k].z += shift[2];
                     up.Move(m.v[k].x, m.v[k].y, m.v[k].z);
+                    m.v[k].x += fine[0]; m.v[k].y += fine[1];
                     m.v[k].u = f.uv[k][0]; m.v[k].v = f.uv[k][1];
                     m.v[k].light = f.light[k];
                     u0 = std::min<int>(u0, f.uv[k][0]); u1 = std::max<int>(u1, f.uv[k][0]);
@@ -2627,10 +2782,15 @@ namespace wow
                 // the texels the game's filler reaches: its far edges not drawn
                 m.tex.u0 = u0; m.tex.u1 = std::max(u0, u1 - 1);
                 m.tex.v0 = v0; m.tex.v1 = std::max(v0, v1 - 1);
+                if (setup.smooth3D > 0 && unit >= 0)
+                    if (const std::vector<uint8_t>* big = WalkBig(f.tex, f.texSize, m.tex.width, *shade)) WalkUseBig(m, *big);
                 m.unit = unit;
                 m.order = order; m.ordered = true;
+                // (pushed back a little, so what stands on the deck isn't lost in it)
+                if (deck) { m.deck = true; m.bias -= Walk::DeckSink; }
                 walk.faces.push_back(m);
             }
+            WalkSmooth(firstFace);
             if (unit < 0 && walk.faces.size() > firstFace)
             {
                 // (no unit's: its x and foot where its faces are)
@@ -3321,6 +3481,9 @@ namespace wow
         std::vector<std::array<double, 3>> placed;
         WalkIobPlace(o, *mesh, placed);
         size_t at = 0;
+        const size_t firstFace = walk.faces.size();
+        const std::vector<uint8_t>* big = setup.smooth3D > 0 && o.prop < 0 && !lit
+            ? WalkBig(mesh->picture.pixels.data(), mesh->picture.pixels.size(), mesh->picture.width, *shade) : nullptr;
         for (const IobMesh::Face& f : mesh->faces)
         {
             Walk::ModelFace m;
@@ -3350,9 +3513,69 @@ namespace wow
             m.tex.v0 = std::clamp(int(std::floor(v0)), 0, ph - 1); m.tex.v1 = std::clamp(int(std::ceil(v1)) - 1, m.tex.v0, ph - 1);
             m.order = order; m.ordered = true;
             if (lit) { m.lit = lit; m.litW = pw; m.litH = ph; }
+            if (big) WalkUseBig(m, *big);
             walk.faces.push_back(m);
         }
+        WalkSmooth(firstFace);
         return true;
+    }
+
+    // (the owner: "when tessellation is on can the unit textures also be pre upscaled using scalefx and cached")
+    const std::vector<uint8_t>* BattleMap::WalkBig(const uint8_t* px, size_t size, int width, const ShadeTable& shade)
+    {
+        // (a WOF's picture runs on to the end of its file: the 256 rows its points can reach)
+        const int rows = width > 0 ? int(std::min<size_t>(size / size_t(width), 256)) : 0;
+        if (!px || rows <= 0) return nullptr;
+        std::vector<uint8_t>& big = walk.bigPictures[px];
+        if (big.size() != size_t(width) * size_t(rows) * ScaleFx::Scale * ScaleFx::Scale)
+            big = ScaleIndexed(px, width, rows, shade.Level(shade.Levels() / 2));
+        return &big;
+    }
+
+    void BattleMap::WalkUseBig(Walk::ModelFace& m, const std::vector<uint8_t>& big)
+    {
+        constexpr int By = ScaleFx::Scale;
+        m.tex.px = big.data();
+        m.tex.size = big.size();
+        m.tex.width *= By;
+        m.tex.wrap = false;
+        m.tex.u0 *= By; m.tex.v0 *= By;
+        m.tex.u1 = m.tex.u1 * By + By - 1; m.tex.v1 = m.tex.v1 * By + By - 1;
+        for (r3d::Vertex& v : m.v) { v.u *= By; v.v *= By; }
+    }
+
+    void BattleMap::WalkSmooth(size_t first)
+    {
+        if (setup.smooth3D <= 0 || first >= walk.faces.size()) return;
+        std::vector<smooth3d::Triangle> tris(walk.faces.size() - first);
+        for (size_t i = 0; i < tris.size(); i++)
+            for (int k = 0; k < 3; k++)
+            {
+                const r3d::Vertex& v = walk.faces[first + i].v[k];
+                tris[i][size_t(k)] = { v.x, v.y, v.z };
+            }
+        std::vector<smooth3d::Patch> patches;
+        if (!smooth3d::BuildKept(tris, patches, std::clamp(double(setup.smoothAngle3D), smooth3d::CreaseDegrees, smooth3d::CreaseMost))) return;
+        const std::vector<Walk::ModelFace> whole(walk.faces.begin() + std::ptrdiff_t(first), walk.faces.end());
+        walk.faces.resize(first);
+        // every face of a rounded object split alike, the straight ones too, so their edges' points match
+        const std::vector<smooth3d::Bary> split = smooth3d::Split(1 + setup.smooth3D);
+        for (size_t i = 0; i < whole.size(); i++)
+            for (size_t s = 0; s < split.size(); s++)
+            {
+                Walk::ModelFace m = whole[i];
+                // (a WOF face's id has bits 8-15 free: each part of it its own, to be found again next update)
+                if (m.id >= 0) m.id |= int(s) << 8;
+                for (int k = 0; k < 3; k++)
+                {
+                    const std::array<double, 3>& b = split[s][size_t(k)];
+                    const smooth3d::Point p = patches[i].At(b[0], b[1], b[2]);
+                    const r3d::Vertex* v = whole[i].v;
+                    m.v[k] = { p[0], p[1], p[2], b[0] * v[0].u + b[1] * v[1].u + b[2] * v[2].u, b[0] * v[0].v + b[1] * v[1].v + b[2] * v[2].v,
+                               b[0] * v[0].light + b[1] * v[1].light + b[2] * v[2].light };
+                }
+                walk.faces.push_back(m);
+            }
     }
 
     void BattleMap::WalkStep(int forward, int side, int turn, int rise, int look)
@@ -3515,9 +3738,9 @@ namespace wow
         uint32_t* px = canvas.Pixels();
         const int W = canvas.Width(), H = canvas.Height();
         if (walk.texW <= 0 || walk.texH <= 0) { canvas.Clear(0); return; }
-        // the sky: the time of day's ambient light from the landscape's sun, a pale haze at the horizon
-        const float light = std::clamp(sun.ambient + sun.strength * 0.5f, 0.15f, 1.0f);
-        const uint32_t skyTop = Mix(0xFF0A0F1Eu, 0xFF5A82B4u, light), haze = Mix(0xFF1E1E28u, 0xFFB4C3CDu, light);
+        // the sky (and the far ground fading into it): black, as the GPU drawing's (WalkSky)
+        uint32_t skyTop = 0, haze = 0;
+        WalkSky(skyTop, haze);
         float horizon = float(H) * 0.5f + walk.pitch * float(H) / 480.0f;
         const float focalH = float(W) * 0.5f / float(std::tan(70.0 * Pi / 180.0 * 0.5));
         if (walk.orbit)
@@ -3640,6 +3863,24 @@ namespace wow
                 target.Triangle(cam, t1, &ground);
                 target.Triangle(cam, t2, &ground);
             }
+        auto modelFace = [&](const Walk::ModelFace& m) {
+            if (m.lit)
+            {
+                const r3d::Texture t{ m.lit->data(), m.litW, m.litH, true, false, walk.missing && m.kind != 0 ? 0xFF30E040u : 0u };
+                target.Triangle(cam, m.v, &t, 0xFF808080u, m.bias);
+            }
+            else if (walk.missing && m.kind != 0)
+            {
+                r3d::Indexed t = m.tex;
+                t.tint = 0xFF30E040u;
+                target.Triangle(cam, m.v, t, m.bias);
+            }
+            else target.Triangle(cam, m.v, m.tex, m.bias);
+        };
+        // the bridges, with the ground (no order: by depth)
+        target.SetOrder(nullptr);
+        for (const Walk::ModelFace& m : walk.faces)
+            if (m.deck && std::hypot(m.v[0].x - cam.x, m.v[0].y - cam.y) <= reach) modelFace(m);
         // the shadows, darkening the ground under them once (before the objects, as the battle's are under them)
         for (const Walk::ShadowFace& sf : walk.shadowFaces)
             if (WalkShows(sf.unit) && std::hypot(sf.v[0].x - cam.x, sf.v[0].y - cam.y) <= reach) target.Shadow(cam, sf.v, sf.tex, Walk::ShadowBias);
@@ -3682,22 +3923,11 @@ namespace wow
         // (round 546) the machines and tripods: their models' faces, both sides
         for (const Walk::ModelFace& m : walk.faces)
         {
-            if (std::hypot(m.v[0].x - cam.x, m.v[0].y - cam.y) > reach) continue;
+            if (m.deck || std::hypot(m.v[0].x - cam.x, m.v[0].y - cam.y) > reach) continue;
             if (!WalkShows(m.unit)) continue;
             const r3d::Order o = m.ordered ? m.order : r3d::Order{ float(m.v[0].x), float(m.v[0].y), float(m.v[0].x), float(m.v[0].y), float(m.v[0].z) };
             target.SetOrder(&o);
-            if (m.lit)
-            {
-                const r3d::Texture t{ m.lit->data(), m.litW, m.litH, true, false, walk.missing && m.kind != 0 ? 0xFF30E040u : 0u };
-                target.Triangle(cam, m.v, &t, 0xFF808080u, m.bias);
-            }
-            else if (walk.missing && m.kind != 0)
-            {
-                r3d::Indexed t = m.tex;
-                t.tint = 0xFF30E040u;
-                target.Triangle(cam, m.v, t, m.bias);
-            }
-            else target.Triangle(cam, m.v, m.tex, m.bias);
+            modelFace(m);
         }
         // the laser fences' wires
         for (const Walk::Wire& w : walk.wires)
@@ -3736,7 +3966,7 @@ namespace wow
         };
         // (V034-PLAN.md 4.3) through the GPU, when it's on and can
         // (WOWENGINE_WALK_SOFTWARE: in software however it's set, to compare the two)
-        if ((setup.walkGpu || std::getenv("WOWENGINE_WALK_GPU")) && !std::getenv("WOWENGINE_WALK_SOFTWARE"))
+        if (WalkGpuWanted())
             if (DrawWalkGpu(canvas, std::getenv("WOWENGINE_WALK_COMPARE") != nullptr))
             {
                 sight();
@@ -3777,6 +4007,7 @@ namespace wow
     {
         gpu3d::Painter* gpu = gpu3d::Painter::Get();
         if (!gpu) return false;
+        frametimes::Timer timed(frametimes::Scene3D);
         uint32_t* out = canvas.Pixels();
         const int W = canvas.Width(), H = canvas.Height();
         const uint64_t started = SDL_GetTicksNS();
@@ -3807,18 +4038,21 @@ namespace wow
             r3d::Vertex prev[3];
             if (was)
                 for (int k = 0; k < 3; k++) { prev[k] = m.v[k]; prev[k].x = was[k * 3]; prev[k].y = was[k * 3 + 1]; prev[k].z = was[k * 3 + 2]; }
+            // (a bridge's: with the ground)
+            const GP::Group group = m.deck ? GP::Solid : GP::Faces;
+            const r3d::Order* order = m.ordered && !m.deck ? &m.order : nullptr;
             if (m.lit)
             {
                 const r3d::Texture t{ m.lit->data(), m.litW, m.litH, true, false, walk.missing && m.kind != 0 ? 0xFF30E040u : 0u };
-                gpu->Add(layer, GP::Faces, m.v, was ? prev : nullptr, &t, m.bias, m.v[0].x, m.v[0].y, 0xFF808080u, m.ordered ? &m.order : nullptr);
+                gpu->Add(layer, group, m.v, was ? prev : nullptr, &t, m.bias, m.v[0].x, m.v[0].y, 0xFF808080u, order);
             }
             else if (walk.missing && m.kind != 0)
             {
                 r3d::Indexed t = m.tex;
                 t.tint = 0xFF30E040u;
-                gpu->Add(layer, GP::Faces, m.v, was ? prev : nullptr, t, m.bias, m.v[0].x, m.v[0].y, m.ordered ? &m.order : nullptr);
+                gpu->Add(layer, group, m.v, was ? prev : nullptr, t, m.bias, m.v[0].x, m.v[0].y, order);
             }
-            else gpu->Add(layer, GP::Faces, m.v, was ? prev : nullptr, m.tex, m.bias, m.v[0].x, m.v[0].y, m.ordered ? &m.order : nullptr);
+            else gpu->Add(layer, group, m.v, was ? prev : nullptr, m.tex, m.bias, m.v[0].x, m.v[0].y, order);
         };
         // what a layer's made from besides its generation: the "what's missing" tint, the unit ridden
         const uint64_t look = uint64_t(walk.missing) | uint64_t(walk.rideThird) << 1 | uint64_t(walk.seat.model) << 2 | uint64_t(uint32_t(walk.ride + 1)) << 3;
@@ -3830,8 +4064,12 @@ namespace wow
             const int step = Walk::Step;
             const r3d::Texture ground = WalkGroundTexture();
             constexpr int Stride = 8;
-            for (int j = 0; j + Stride < walk.texH; j += Stride)
-                for (int i = 0; i + Stride < walk.texW; i += Stride)
+            // (a tile at a time, 32 x 32 cells: the painter draws only the tiles in view)
+            constexpr int Tile = Stride * 32;
+            for (int tj = 0; tj + Stride < walk.texH; tj += Tile)
+            for (int ti = 0; ti + Stride < walk.texW; ti += Tile)
+            for (int j = tj; j < tj + Tile && j + Stride < walk.texH; j += Stride)
+                for (int i = ti; i < ti + Tile && i + Stride < walk.texW; i += Stride)
                 {
                     auto vert = [&](int ii, int jj) {
                         r3d::Vertex v;
@@ -3864,6 +4102,8 @@ namespace wow
         if (!gpu->LayerCurrent(GP::Dynamic, dynamicKey))
         {
             gpu->StartLayer(GP::Dynamic, dynamicKey);
+            // (the upscaled unit pictures stay on the card from one making to the next)
+            for (const auto& [from, big] : walk.bigPictures) gpu->Lasting(big.data(), big.size());
             // each unit's pictures and faces where they were at the update before, matched in order by its key (a unit whose
             // face count changed is drawn where it is; each effect by its serial)
             std::map<int64_t, std::vector<const Walk::Was*>> wasSprite, wasFace;
@@ -3942,8 +4182,16 @@ namespace wow
         uint32_t skyTop = 0, skyHaze = 0;
         WalkSky(skyTop, skyHaze);
         gpu->SetView(cam, unitAlpha, cam.x, cam.y, reach, skyTop, skyHaze);
-        constexpr int Super = 2;
+        // ("3D effects") the shells where the units are drawn: between the last two remakings while it runs
+        timed.Next(frametimes::Effects3D);
+        if (setup.effects3D > 0)
+            WalkFxBuild(*gpu, live && walk.running ? std::max(0.0, double(walk.every) - alpha) : 0.0, shown.tx, shown.ty);
+        // (drawn twice the size each way and averaged, to smooth the edges; past 1920 x 1080 at its own size, as that
+        // would be 16 million pixels and more a frame)
+        const int Super = int64_t(W) * H > 1920 * 1080 ? 1 : 2;
+        timed.Next(frametimes::Commands3D);
         if (!gpu->Draw(W, H, Super)) return false;
+        timed.Next(frametimes::Scene3D);
         if (live)
         {
             // the canvas shows the view where it has the Key; what's drawn over it (the marks, the HUD) covers it

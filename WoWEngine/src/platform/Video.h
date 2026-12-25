@@ -3,9 +3,13 @@
 // palettes are on screen at once. The frame buffer is therefore true colour (XRGB8888) at the game's resolution,
 // scaled to the window with nearest-neighbour filtering and letterboxing.
 #pragma once
+#include "core/Dedither.h"
+#include "core/SharpMask.h"
+
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,6 +47,12 @@ namespace wow
         void SetFullScreen(bool on);
         void ToggleFullScreen();
         void Present();
+        // MODERN ([Modern] "Dedithering"): 0 off, 1 light, 2 strong (core/Dedither.h), before ScaleFX
+        void SetDedither(int strength);
+        // the icons and letters noted beside the frame buffer, which the dedithering leaves
+        void SetMask(const SharpMask* m) { mask = m; }
+        // the picture as it's shown: the frame buffer, dedithered when that's on
+        const uint32_t* Shown();
 
         // Window coordinates (from mouse events) to frame buffer coordinates.
         bool ToGame(float windowX, float windowY, int& x, int& y) const;
@@ -58,5 +68,9 @@ namespace wow
         bool stretch = false;
         void Present_Filter();
         std::vector<uint32_t> pixels;
+        std::unique_ptr<Dedither> dedither;
+        const SharpMask* mask = nullptr;
+        std::vector<uint32_t> smoothed;     // (the dedithered picture with the icons and letters put back)
+        int ditherStrength = 0;
     };
 }

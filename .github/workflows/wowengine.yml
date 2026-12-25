@@ -191,6 +191,7 @@ jobs:
         shell: bash
         run: |
           ver="$(sed -nE 's/^project\(WoWEngine VERSION ([0-9.]+).*/\1/p' WoWEngine/CMakeLists.txt | head -1)"
+          ver="$ver$(sed -nE 's/^set\(WOWENGINE_VERSION_SUFFIX "([^"]*)".*/\1/p' WoWEngine/CMakeLists.txt | head -1)"
           test -n "$ver" || { echo "::error::no version in WoWEngine/CMakeLists.txt"; exit 1; }
           echo "version=$ver" >> "$GITHUB_OUTPUT"
       - name: Not made already

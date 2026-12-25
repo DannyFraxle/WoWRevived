@@ -866,7 +866,10 @@ namespace wow
             if (!l.alive) continue;
             const float now = l.fading ? l.current : l.intensity;
             int at = int(std::clamp(double(now) * 256.0, 0.0, 255.0));
-            const float level = levels.size() >= 256 ? float(levels[size_t(at)]) : float(at);
+            float level = levels.size() >= 256 ? float(levels[size_t(at)]) : float(at);
+            // (the owner: "the vehicle headlights make other objects too bright") the models only: the ground's pools
+            // (TerrainView::AddLight) are as they were
+            if (l.vehicle) level *= setup.headlightGlare;
             faceLights.push_back({ l.x, l.y, l.z, l.range, level });
         }
         return faceLights;
@@ -1425,6 +1428,7 @@ namespace wow
                 const int x = int(u.x) + int16_t(part.b), y = int(u.y) + int16_t(part.c);
                 const int li = AddLight(part.a, x, y, land.HeightAt(x, y) + int(u.drive.lift) + int16_t(part.d));
                 if (li < 0) continue;
+                if (category >= 0 && category <= 3) lights[size_t(li)].vehicle = true;
                 // its view object goes with the unit's (a dead unit's are taken out together)
                 for (ViewObject& o : objects)
                     if (o.light == li) o.unit = int(index);
@@ -3527,7 +3531,8 @@ namespace wow
 
     void BattleMap::Speak(int id, int group)
     {
-        if (!setup.sound) return;
+        // MODERN: the units' voices have a volume of their own (Sound Control); at none, not played at all
+        if (!setup.sound || setup.sound->UnitSpeechVolume() <= 0) return;
         int voice = 0;
         for (const Unit& u : units)
             if (u.group == group)
@@ -3535,7 +3540,7 @@ namespace wow
                 if (auto t = setup.units->find(u.type); t != setup.units->end()) voice = t->second.fieldA0;
                 break;
             }
-        setup.sound->Play(id, 1.0f, voice);
+        setup.sound->Play(id, setup.sound->UnitSpeechVolume(), voice);
     }
 
     // (update 283) a paused network match's update: the commands carried out and the view kept going (scrolling,
@@ -4405,6 +4410,15 @@ namespace wow
     {
         Crumb("battle map: drawing");
         const int cw = canvas.Width(), ch = canvas.Height();
+        // the battle to open in 3D (Update's first pass, below): black until then, or the 2D view's one frame stays
+        // on screen while the 3D view is being built
+        const bool opening3D = (setup.battle3D && !setup.watch3D && !walk.battleviewStarted) ||
+                               (setup.watch3D && !walk.watchStarted);
+        if (opening3D && !walk.on && !setup.network && !lockstep)
+        {
+            canvas.Clear(0);
+            return;
+        }
         if (walk.on)
         {
             DrawWalk(canvas);

@@ -35,6 +35,51 @@ namespace wow
         return it != factories.end() && !it->second.queue.entries.empty();
     }
 
+    // Whether this factory may still build. Three things can stop it, each a way a constructor or its sector can be
+    // lost: the constructor's war map object has gone from the map (its ref sits in `destroyed`, the way RemoveObject
+    // and ClearSide record it), the constructor is no longer counted anywhere (its counter was freed), or the sector
+    // it stands in has changed hands (owner[] no longer its side's). The editor and a skirmish being made are exempt,
+    // as the rest of the build paths are; "unlimited building" is not, since it lifts the per-sector quantity limits
+    // only and says nothing about who holds the sector.
+    bool WarMap::CanProduce(int ref) const
+    {
+        if (factories.find(ref) == factories.end()) return false;
+        if (editing || makingSkirmish) return true;
+        if (ref < 0 || size_t(ref) >= table.size()) return false;
+        if (std::find(destroyed.begin(), destroyed.end(), ref) != destroyed.end()) return false;   // the constructor is gone
+        const int at = CounterOf(ref);
+        if (at < 0) return false;                                        // no counter holds it any more
+        const Counter& k = counters[size_t(at)];
+        if (k.sector < 1 || k.sector > warmap::Count()) return false;    // not on the map
+        const int who = owner[size_t(k.sector)];
+        if (who == 2) return false;                                      // no one holds the sector any more
+        return (who == 0) == k.players;                                  // its side still holds the sector it builds in
+    }
+
+    // A sweep for every factory whose constructor is gone or whose sector is lost: its queue is cancelled (as
+    // CancelAll does, the constructions being worked on taken out of the sector). Runs once per hour before the
+    // factories' Produce, so nothing builds on in a sector that has already been lost. The refs to cancel are
+    // collected first, since cancelling a queue removes the objects it was working on, which erases them from the
+    // factories map and would invalidate an iterator mid-loop.
+    void WarMap::CancelLostFactories()
+    {
+        if (editing || makingSkirmish) return;
+        std::vector<int> lost;
+        for (const auto& [ref, f] : factories)
+        {
+            if (f.queue.entries.empty()) continue;
+            if (CanProduce(ref)) continue;
+            lost.push_back(ref);
+        }
+        if (lost.empty()) return;
+        for (int ref : lost)
+        {
+            SDL_Log("War map: cancelling the queue of factory %d (constructor gone or sector lost)", ref);
+            CancelQueue(ref);
+        }
+        ShadeSectors();
+    }
+
     // 0x45F970: what the object can be told to make, in type order (1-wow::original::MaxUnitType). A type is offered when the object's
     // type is one of its builders (OBJ.ojd records 49-51) and its research (the unit table's +0x04) is done or
     // obsolete, or it has none (0x442460). Where the sector has no command building finished (0x43C990) the only
@@ -293,6 +338,9 @@ namespace wow
     {
         auto it = factories.find(ref);
         if (it == factories.end() || !it->second.queue.busy || hours <= 0) return;
+        // a constructor gone or its sector lost stops building here too, whatever called Produce (the hourly pass,
+        // BuildAtOnce, a network command); its queue is cancelled so it cannot pick up again
+        if (!CanProduce(ref)) { CancelQueue(ref); return; }
         ObjectTail& f = it->second;
         int at = CounterOf(ref);
         const int sector = at >= 0 ? counters[size_t(at)].sector : table[size_t(ref)].Sector();
@@ -470,6 +518,8 @@ namespace wow
     {
         auto it = factories.find(ref);
         if (it == factories.end()) return false;
+        // a constructor gone or its sector lost takes no new order (the Build List, a network command, the AI)
+        if (!CanProduce(ref)) return false;
         ObjectTail& f = it->second;
         const int at = CounterOf(ref);
         const int sector = at >= 0 ? counters[size_t(at)].sector : table[size_t(ref)].Sector();
@@ -529,6 +579,7 @@ namespace wow
     {
         auto it = factories.find(ref);
         if (it == factories.end() || !PodsOffered(ref)) return false;
+        if (!CanProduce(ref)) return false;   // a constructor gone or its sector lost requests no pod
         ObjectTail& f = it->second;
         if (f.queue.entries.size() >= 32) return false;
         BuildEntry e;
@@ -787,6 +838,30 @@ namespace wow
         }
     }
 
+    // Cancels every entry of a factory's queue, whether it is a vehicle's or a building's factory (CancelAll only
+    // cancels a vehicle's, its type's +0x10 being 1). Each entry is dropped; a construction being worked on goes
+    // from the sector (as CancelAll does through RemoveObject), a vehicle or pod entry just forgets its target.
+    // Used by the sweep for a constructor gone or a sector lost, where the object may be a building rather than a
+    // vehicle, so CancelAll's category check would let the queue run on.
+    void WarMap::CancelQueue(int ref)
+    {
+        auto it = factories.find(ref);
+        if (it == factories.end()) return;
+        while (!factories[ref].queue.entries.empty())
+        {
+            const uint32_t target = factories[ref].queue.entries.front().target;
+            if (target != 0xDEADDEAD)
+            {
+                const int t = RefOfId(target);
+                if (t >= 0)
+                    if (int c = CounterOf(t); c >= 0) RemoveObject(c, t);
+            }
+            if (factories.find(ref) == factories.end()) break;
+            RemoveEntry(ref, 0);
+        }
+        if (buildWindow && buildWindow->ref == ref) buildWindow.reset();
+    }
+
     // (update 265, a tester's report) a constructor's last unit destroyed in a battle: in the game its war map object
     // goes at once (0x495BE8 -> 0x42A0B0), which cancels its queue (0x460140); a construction under way is sent
     // 0x80A0 on the battle map (0x462120 there) and dies. The engine takes the war map's objects out after the
@@ -878,6 +953,7 @@ namespace wow
     void WarMap::OpenBattleWindow(int ref, int height)
     {
         if (factories.find(ref) == factories.end()) return;
+        if (!CanProduce(ref)) return;   // a constructor gone or its sector lost has no Build List to open
         buildWindow = BuildWindowState{ ref };
         buildWindow->battle = true;
         buildWindow->height = std::max(480, height);

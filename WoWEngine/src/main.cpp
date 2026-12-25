@@ -17,6 +17,9 @@
 #include "core/Bmp.h"
 #include "core/GameFiles.h"
 #include "core/Vfs.h"
+#include "frontend/PanelLayer.h"
+#include "core/FrameTimes.h"
+#include "core/FramePacer.h"
 #include "frontend/Canvas.h"
 #include "core/Random.h"
 #include "core/Crumb.h"
@@ -1020,7 +1023,8 @@ int main(int argc, char** argv)
         wow::gpu3d::Painter* gpuWindow = nullptr;
         // (WOWENGINE_GPU_WINDOW: the GPU's window in a scripted run too, for trying it; its saved pictures then
         // have the Key colour where the view is)
-        if (((ini.GetBool("Modern", "Walk about GPU", false) || ini.GetBool("Modern", "3D Battleview", false)) && options.screenshot.empty() && options.frames.empty() && options.agent.empty()) ||
+        if (((ini.GetBool("Modern", "Walk about GPU", false) || ini.GetBool("Modern", "3D Battleview", false) ||
+              ini.GetInt("Modern", "3D effects", 0) > 0) && options.screenshot.empty() && options.frames.empty() && options.agent.empty()) ||
             std::getenv("WOWENGINE_GPU_WINDOW"))
             gpuWindow = wow::gpu3d::Painter::Get();
         if (!video.Open("Jeff Wayne's 'The War Of The Worlds' - WoW Engine v" WOWENGINE_VERSION, GameWidth, GameHeight, !windowed, error, gpuWindow))
@@ -1057,7 +1061,12 @@ int main(int argc, char** argv)
         bool windowSized = false;       // the window has had its size set for windowed play
         windowSized = windowed;
         video.SetStretch(ini.GetBool("WoW Engine", "Stretch", false));
+        wow::scaleFxEnlarge = ini.GetBool("Modern", "ScaleFX", false);
+        wow::ditherEnlarge = std::clamp(ini.GetInt("Modern", "Dedithering", 0), 0, 2);
+        video.SetDedither(wow::ditherEnlarge);
+        wow::sharpMask.Set(wow::ditherEnlarge > 0);
         wow::Canvas canvas(video.Pixels(), video.Width(), video.Height(), resources);
+        video.SetMask(&wow::sharpMask);
         // the picture is the size the front end asks for (the view size for the menus, 640 x 480 for the maps and
         // movies until their views take the size too); it changes with the screen and with the setting, at once
         bool windowSetting = frontEnd.WindowedSetting(), cursorSetting = frontEnd.GameCursor();
@@ -1092,6 +1101,10 @@ int main(int argc, char** argv)
                 if (windowSetting && !windowSized) { sizeWindow(); windowSized = true; }
             }
             video.SetStretch(frontEnd.StretchSetting());
+            wow::scaleFxEnlarge = frontEnd.ScaleFxSetting();
+            wow::ditherEnlarge = frontEnd.DitherSetting();
+            video.SetDedither(wow::ditherEnlarge);
+            wow::sharpMask.Set(wow::ditherEnlarge > 0);
             if (frontEnd.GameCursor() != cursorSetting)
             {
                 cursorSetting = frontEnd.GameCursor();
@@ -1181,6 +1194,7 @@ int main(int argc, char** argv)
                 frontEnd.Update();
                 if (options.frames.empty()) return;
                 fitPicture();
+                wow::sharpMask.Begin(video.Pixels(), video.Width(), video.Height());
                 frontEnd.Draw(canvas);
                 char name[32];
                 std::snprintf(name, sizeof name, "%06d.bmp", frameNumber++);
@@ -1189,7 +1203,7 @@ int main(int argc, char** argv)
             // the front end learns the picture's size when it is drawn (the menus' place in it, a scaled menu's);
             // a script draws nothing until its end, so it is drawn before each mouse step, as a running game would
             // have drawn it, or a click at 1920 x 1080 would land where a 640 x 480 picture's controls are
-            auto sync = [&]() { if (options.frames.empty()) { fitPicture(); frontEnd.Draw(canvas); } };
+            auto sync = [&]() { if (options.frames.empty()) { fitPicture(); wow::sharpMask.Begin(video.Pixels(), video.Width(), video.Height()); frontEnd.Draw(canvas); } };
             auto runKeys = [&](const std::vector<int>& keyList) {
             for (int key : keyList)
             {
@@ -1260,6 +1274,7 @@ int main(int argc, char** argv)
                     char base[32];
                     std::snprintf(base, sizeof base, "step-%04d", step);
                     fitPicture();
+                    wow::sharpMask.Begin(video.Pixels(), video.Width(), video.Height());
                     frontEnd.Draw(canvas);
                     wow::WritePng(options.agent / (std::string(base) + ".png"), video.Pixels(), video.Width(), video.Height());
                     {
@@ -1317,8 +1332,10 @@ int main(int argc, char** argv)
             }
             if (options.then) { frontEnd.Open(options.then); for (int t = 0; t < options.thenTicks; t++) update(); }
             fitPicture();
+            wow::sharpMask.Begin(video.Pixels(), video.Width(), video.Height());
             frontEnd.Draw(canvas);
-            wow::WriteBmp(options.screenshot, video.Pixels(), video.Width(), video.Height());
+            // (the picture saved as the window would show it)
+            wow::WriteBmp(options.screenshot, video.Shown(), video.Width(), video.Height());
             SDL_Log("Saved %s", options.screenshot.string().c_str());
             done = true;
         }
@@ -1326,6 +1343,12 @@ int main(int argc, char** argv)
         // fixed rate game updates, drawing as often as the display allows
         uint64_t previous = SDL_GetTicksNS();
         uint64_t lag = 0;
+        wow::FramePacer pacer;
+        // (for players' reports of slowness: every five seconds, how long the frames took)
+        uint64_t timed = previous, updating = 0, drawing = 0, presenting = 0, longest = 0;
+        int late = 0;     // frames that took half as long again as the five seconds' usual one
+        uint64_t usual = 0;
+        int frames = 0;
         // byte_4EA3E0: the game is active; the window losing the focus or the Pause key stops it (0x42CD40)
         bool active = true;
         auto setActive = [&](bool on) {
@@ -1476,9 +1499,14 @@ int main(int argc, char** argv)
             if (closed) break;
 
             uint64_t now = SDL_GetTicksNS();
-            lag += now - previous;
+            const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(video.Window()));
+            const uint64_t passed = pacer.Step(now - previous, mode && mode->refresh_rate > 1 ? uint64_t(1e9 / mode->refresh_rate) : 0);
+            lag += passed;
+            // (MODERN) what moves at the screen's rate, by the time since the last frame in updates
+            if (active) frontEnd.FrameTick(double(passed) / double(TickNs));
             previous = now;
             if (lag > TickNs * 5) lag = TickNs * 5; // don't try to catch up after a long stall
+            const uint64_t before = SDL_GetTicksNS();
             while (lag >= TickNs)
             {
                 // (a network match goes on with the window in the background: the other player is still playing)
@@ -1512,8 +1540,37 @@ int main(int argc, char** argv)
                 const float sx = float(ww) / float(std::max(1, video.Width())), sy = float(wh) / float(std::max(1, video.Height()));
                 frontEnd.SetHardwareCursor(true, std::max(0.25f, std::min(sx, sy)));
             }
+            const uint64_t updated = SDL_GetTicksNS();
+            wow::sharpMask.Begin(video.Pixels(), video.Width(), video.Height());
             frontEnd.Draw(canvas);
+            const uint64_t drawn = SDL_GetTicksNS();
             video.Present();
+            const uint64_t shown = SDL_GetTicksNS();
+            updating += updated - before;
+            drawing += drawn - updated;
+            presenting += shown - drawn;
+            frames++;
+            // (from one frame shown to the next: a hitch is heard of here though the average hides it)
+            static uint64_t lastShown = 0;
+            if (lastShown)
+            {
+                longest = std::max(longest, shown - lastShown);
+                if (usual && shown - lastShown > usual * 3 / 2) late++;
+            }
+            lastShown = shown;
+            if (shown - timed >= 5000000000ull)
+            {
+                const double n = double(frames) * 1e6;
+                SDL_Log("Frames: %.0f a second at %d x %d, the longest %.1f ms, %d late; each %.1f ms updating, %.1f ms drawing, %.1f ms showing (ms: %s)",
+                        double(frames) * 1e9 / double(shown - timed), video.Width(), video.Height(), double(longest) / 1e6, late,
+                        double(updating) / n, double(drawing) / n, double(presenting) / n, wow::frametimes::Take(frames).c_str());
+                usual = (shown - timed) / uint64_t(frames);
+                longest = 0;
+                late = 0;
+                timed = shown;
+                updating = drawing = presenting = 0;
+                frames = 0;
+            }
         }
     }
     catch (const std::exception& ex)

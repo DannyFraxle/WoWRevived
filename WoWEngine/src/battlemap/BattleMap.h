@@ -38,6 +38,7 @@
 namespace wow
 {
     class Sound;
+    namespace gpu3d { class Painter; struct FxScene; }
 
     class BattleMap : public Screen
     {
@@ -86,6 +87,7 @@ namespace wow
             bool showLights = true;     // [Options] "Show lights" (byte_4B8808)
             bool showShadows = true;    // [Options] "Show vehicle shadows" (byte_4B8814)
             float wofBrightness = 2.5f; // [Game] "WOF Brightness" (flt_59F364): the point lights on the models
+            float headlightGlare = 0.4f; // [Game] "Headlight Glare": the vehicles' lights on the models, of the original's (1)
             float isoBrightness = 0.5f; // [Game] "ISO Brightness" (flt_4E8C04): the point lights on the IOB objects
             float zoomerSpeed = 2.5f;   // [Tweak] "Battlemap Zoomer Speed" (dword_4F744C, 0x43A440): Home's and '.''s glide
             float lookScale = 1.0f;     // [Tweak] "Audible radius multiplier" (flt_59E44C): the look round's sight x it
@@ -159,6 +161,11 @@ namespace wow
             // (Vulkan, else D3D12; platform/Gpu3D.h), the same picture as the software's; 0 the software alone
             bool walkGpu = false;
             bool battle3D = false;          // [Modern] "3D Battleview": each battle opens in the 3D view, running, fog of war kept
+            // [Modern] "3D effects": the 3D view's pixel shader effects for the weapons and explosions (WalkFx.cpp):
+            // 0 none, 1 over the original's own pictures, 2 in their place. Drawn through the GPU alone
+            int effects3D = 0;
+            int smooth3D = 0;               // [Modern] "3D smoothing": 0 off, else each model triangle in (1 + this)^2 (core/Smooth3D.h)
+            float smoothAngle3D = 35.3f;    // [Modern] "3D smoothing angle": the sharpest bend rounded, in degrees (35.3-89.9)
             int lens3D = 8;                 // [Modern] "3D lens": the 3D view from above's lens, degrees across (8: as the battle's own view; 70 the old wide one)
             bool middleTurn3D = true;       // [Modern] "3D middle mouse rotation": the middle button held turns and tilts the 3D view from above
             // (round 497, V034-PLAN.md 2.10) [Modern] "Placement hologram": a building placed from the Build List
@@ -419,9 +426,11 @@ namespace wow
             int dieAt = -1;                         // its 0x8057, posted with a delay of 1 (0x487890 / 0x488F00)
             int age = 0;                            // +0xD0: the cascading explosions' updates (0x48CDE0)
             uint32_t serial = 0;                    // (round 555) the order it was made in, whatever slot it took
+            int gun = 0;                            // MODERN, a look only: the gun's type it came of ("3D effects")
         };
         std::vector<Effect> effects;
         uint32_t effectSerial = 0;                  // (round 555) the last serial given
+        int lookGun = 0;                            // MODERN, a look only: Effect::gun for those made now
         int SpawnEffect(int type, float x, float y, float lift = 0, float vx = 0, float vy = 0, float vz = 0, float g = 0);
         static EffectKind KindOf(int type);
         void UpdateEffects();                                   // each flying object's update
@@ -451,7 +460,8 @@ namespace wow
         // its renderer (RTypeLight 0x4A27A0, +0x40) has. One whose record 13 has times (a, b, c) fades (0x48E100):
         // the phase (+0xCC), the updates left (+0xD0), the intensity it has (+0xC0) and its step (+0xC4).
         struct Light { int x, y, z, range; float intensity; bool fading = false, alive = true; int phase = 0, count = 0, type = 0;
-                       float current = 0, step = 0; };
+                       float current = 0, step = 0;
+                       bool vehicle = false; };   // a vehicle's headlight: dimmer on the models ([Game] "Headlight Glare")
         std::vector<Light> lights;                           // the light parts that stayed (RTypeLight 0x4A27A0)
         Landscape::Sun sun;
         void LoadScenery(const Landscape::Sun& sun, char letter);
@@ -697,8 +707,8 @@ namespace wow
         void ImpactAt(int size, int x, int y, int z, int group, int attacker = 0, int weapon = 0); // 0x487F50: the effect by height, terrain and size
         void Launch(size_t unit, Gun& g);                       // 0x4889D0
         bool ShellLands(size_t effect);                         // 0x488F00 after the step: gone?
-        struct Landing { int size, x, y, z, group, attacker, weapon; };
-        struct Cascade { int type, x, y, z, firer, attacker, weapon = 0; };
+        struct Landing { int size, x, y, z, group, attacker, weapon; int gun = 0; };
+        struct Cascade { int type, x, y, z, firer, attacker, weapon = 0; int gun = 0; };
         std::vector<Cascade> cascades;      // 0x48CDE0's next explosions, made once the effects are walked
         std::vector<Landing> landings;                          // made after the flying objects' updates
         // Damage and death (0x48A5A0, 0x48AB20, 0x80A0 in 0x489FA0) and the explosions (WExplosion 0x488180)
@@ -1184,6 +1194,10 @@ namespace wow
         // MODERN (docs/BATTLEMAP.md "The map edit panel") the battle map editor's panel at the side (Y): its tools for
         // the scenery, the units and the ground; the mouse wheel sizes its brush or turns the selected object
         bool MapEditOn() const { return mapEdit.on; }
+        void SetEffects3D(int mode) { setup.effects3D = std::clamp(mode, 0, 2); if (walk.on) WalkRefresh(); }     // [Modern] "3D effects", from the options
+        // (the props' faces are kept: made again with the rest)
+        void SetSmooth3D(int mode) { setup.smooth3D = std::clamp(mode, 0, 2); if (walk.on) { walk.propAlive.clear(); walk.frame.clear(); WalkRefresh(); } }     // [Modern] "3D smoothing", from the options
+        void SetSmoothAngle3D(float degrees) { setup.smoothAngle3D = degrees; SetSmooth3D(setup.smooth3D); }     // [Modern] "3D smoothing angle"
         void SetLens3D(int degrees) { setup.lens3D = std::clamp(degrees, 2, 90); walk.frame.clear(); }     // [Modern] "3D lens", from the options
         void SetMiddleTurn3D(bool on) { setup.middleTurn3D = on; if (!on) walk.turning = false; }        // [Modern] "3D middle mouse rotation"
         bool MapEditWheel(int steps);
@@ -1639,6 +1653,7 @@ namespace wow
             // a crossed picture's two upright quads, four triangles (WalkCrossed)
             static void WalkCrossed(const Sprite& sp, r3d::Vertex out[4][3]);
             static constexpr double CrossedBias = 4.0;      // (a little toward the camera: its foot not lost in the ground)
+            static constexpr double DeckSink = 4.0;       // (a bridge: pushed from the camera, under what stands on it)
             std::vector<Sprite> sprites;
             // (round 546) the machines and tripods as their models: each face posed in the world, its texture in its
             // WOF's atlas through its shade table (levels: each table's level pointers, kept while walking)
@@ -1646,8 +1661,18 @@ namespace wow
             struct ModelFace { r3d::Vertex v[3]; r3d::Indexed tex; double bias = 0; int kind = 0; int unit = -1; int id = -1; int64_t key = -1; int prop = -1;
                                r3d::Order order; bool ordered = false;
                                // (a box's: WalkLitPicture) the picture as the battle drew it, lit, used for tex
-                               const std::vector<uint32_t>* lit = nullptr; int litW = 0, litH = 0; };
+                               const std::vector<uint32_t>* lit = nullptr; int litW = 0, litH = 0;
+                               // (a bridge's) drawn with the ground, by depth alone: not over what's nearer by the battle's order
+                               bool deck = false; };
             std::vector<ModelFace> faces;
+            // ([Modern] "3D smoothing") the units' pictures upscaled by ScaleFX once and kept (core/ScaleFx.h)
+            std::map<const uint8_t*, std::vector<uint8_t>> bigPictures;     // (by the picture it was made from)
+            // ([Modern] "3D effects", WalkFx.cpp) the guns firing (WalkBeams): muzzle and target; and what of each
+            // explosion's frame is fire, by sprite, frame and colours
+            struct FxBeam { float a[3] = {}, b[3] = {}; int weapon = 0; uint32_t seed = 0; };
+            std::vector<FxBeam> fxBeams;
+            struct FxHot { float rgb[3] = {}; float radius = 0; float dull[3] = {}; float soft = 0; };   // (soft: all of it, dull its colour)
+            mutable std::map<std::tuple<int, int, const uint32_t*>, FxHot> fxHot;
             std::map<const ShadeTable*, std::vector<const uint32_t*>> levels;
             // (round 547) the buildings' meshes, one for each model (fitted to its picture, or the pack's OBJ)
             std::map<const void*, IobMesh> iobMeshes;
@@ -1761,6 +1786,11 @@ namespace wow
             int propsAlive = 0;
             std::vector<uint8_t> propAlive;     // (each prop's alive as the props were last made: one gone taken out alone)
             std::map<std::tuple<int, int, const uint32_t*, bool>, Sprite> effectPics;   // by sprite, frame, colours, see-through
+            // (WalkUnitRect) the box round each unit's drawn faces and picture, by the unit's id, made when first
+            // asked for after the scene is made (bodiesGen: the gpuDynamicGen it was made at)
+            struct Body { float lo[3], hi[3]; };
+            mutable std::map<int64_t, Body> bodies;
+            mutable uint64_t bodiesGen = 0;
             static constexpr int BoxW = 320, BoxH = 384;
             static constexpr int Step = 1;      // (a texel every world unit: the ground texture as sharp as the capture)
         } walk;
@@ -1780,7 +1810,7 @@ namespace wow
         // smoothly each update: its press (and the system's repeats of it) no longer also jump a whole step. A
         // script's keys aren't held, so they still step.
         static bool WalkKeyHeld(int key, bool orbit);
-        void WalkKeep(float x, float y, const std::vector<uint32_t>& full, const std::vector<uint32_t>& bare);
+        void WalkKeep(float x, float y, const std::vector<uint32_t>& full, const std::vector<uint32_t>& bare, int boxW, int boxH);
         void WalkEffects();
         void WalkRefresh();
         void WalkWatch();
@@ -1837,9 +1867,20 @@ namespace wow
         bool WalkBoxButton(int px, int py, bool down, std::optional<Command>& out);
         bool WalkBoxMove(int px, int py);
         bool WalkUnitScreen(const Unit& u, int& sx, int& sy) const;     // where the 3D view shows it (false: not in front)
+        // the rectangle of the screen the unit's drawn body takes (its middle and half sizes): what the 3D view's
+        // hover, click, box and brackets go by, so they're on a flying or tall unit and not the ground under it
+        bool WalkUnitRect(const Unit& u, const r3d::Camera& cam, int W, int H, double& cx, double& cy, double& hw, double& hh) const;
         void DrawDragBox(Canvas& canvas, int l, int t, int r, int b) const;
         void WalkWires();                   // the laser fences' wires in 3D (walk.wires)
         void WalkBeams();                   // the guns' firing (heat rays, lasers, streams) in 3D, as BuildBeams has it
+        bool WalkGpuWanted() const;         // the 3D view drawn by the GPU ("Walk about GPU", or "3D effects")
+        bool WalkFxReplace() const;         // "3D effects" in place of the original's pictures
+        bool WalkFxHot(const ViewObject& o, Walk::FxHot& out) const;
+        bool WalkFxSoft(const ViewObject& o, const Walk::FxHot& hot) const;
+        void WalkFxBeams(gpu3d::FxScene& out) const;
+        void WalkFxShells(gpu3d::FxScene& out, double back) const;
+        void WalkFxBlasts(gpu3d::FxScene& out, bool replace) const;
+        void WalkFxBuild(gpu3d::Painter& gpu, double back, double focusX, double focusY) const;
         void WalkShade(bool capture);       // walk.shade worked out again (capture: the levels it's against too)
         void WalkShadows();                 // walk.shadowFaces made again from the units' shadow parts
         void WalkSky(uint32_t& top, uint32_t& haze) const;  // the sky's colours at the battle's hour
@@ -1848,10 +1889,17 @@ namespace wow
         std::vector<WofInstance::PointSource> FaceLights() const;
         const std::vector<uint8_t>& IsoLit(const ViewObject& o, const std::vector<WofInstance::PointSource>& faceLights, std::vector<uint8_t>& lit) const;
         r3d::Texture WalkGroundTexture() const;   // the ground's picture, its shade map with it     // a unit's pictures and faces drawn (not the one ridden, seen from inside)
+        std::array<double, 2> WalkFraction(int unit) const;    // the part of u.x, u.y its pose dropped
+        // how far a unit's part (a turret) was posed from where it belongs on its unit, before the unit's fraction
+        std::array<double, 3> WalkPartShift(int unit, const WofInstance* part) const;
         void WalkModels(int unit);          // (round 546) a unit's WOF parts as faces for the 3D drawing
         // (round 547) a building's model as its mesh: the faces added; false (nothing added) if it has none
         const IobMesh* WalkIobMesh(const IsoModel* im);
         bool WalkIob(const ViewObject& o);
+        // a unit's picture (rows of `width`) upscaled, made the first time and kept; null if it isn't whole rows
+        const std::vector<uint8_t>* WalkBig(const uint8_t* px, size_t size, int width, const ShadeTable& shade);
+        static void WalkUseBig(Walk::ModelFace& m, const std::vector<uint8_t>& big);     // m's picture and places swapped for it
+        void WalkSmooth(size_t first);      // ([Modern] "3D smoothing") one object's faces, from `first` to the last
         // (the owner: buildings not lined up with the battle's view) where the 3D view stands a building's mesh, and
         // how far its picture's corners land from the 2D picture's pixels in the battle's flat projection
         // (WOWENGINE_WALK_ALIGN: logged as the 3D view is made, and drawn over the battle's view, DrawWalkAlign)

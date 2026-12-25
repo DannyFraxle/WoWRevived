@@ -288,9 +288,17 @@ namespace wow::enginetext
         MxYaw, MxPitch, MxRoll, MxCantRaise,
         LnRow, LnMatch, LnTip,
         MmRow, MmTip,                                                                                         // 2674-2675 (the middle button's turn in 3D)
-        Last = 2675,
+        FxRow, FxOff, FxOver, FxInPlace, FxTip,                                                               // 2676-2680 (the 3D view's effects)
+        SnUnitSpeech,                                                                                         // 2681 (Sound Control's unit speech slider)
+        SmRow, SmOff, SmLow, SmHigh, SmTip,                                                                   // 2682-2686 (the 3D view's smoothing)
+        V3Menu,                                                                                               // 2687 (Display Settings' 3D view menu)
+        SfRow, SfTip,                                                                                         // 2688-2689 (ScaleFX)
+        DdRow, DdLight, DdStrong, DdTip,                                                                      // 2690-2693 (dedithering)
+        SaRow, SaTip,                                                                                         // 2694-2695 (the smoothing's angle)
+        CtRow, CtTip,                                                                                         // 2696-2697 (more computer turrets)
+        Last = 2697,
     };
-    static_assert(MmTip == Last, "the 3D middle mouse rotation's texts end the list");
+    static_assert(CtTip == Last, "the computer turrets' text ends the list");
 
     // (update 286, the owner) the network game's captions are the original's own, from TEXT.ojd, in every language
     namespace gametext
@@ -1295,6 +1303,41 @@ namespace wow::enginetext
         { LnTip, { "How wide the 3D view's lens is from above. The narrowest looks as flat as the battle's own view, so F8 switches between the two with nothing moving; wider shows more perspective (70 degrees is the old look).", "La largeur de l'objectif de la vue 3D vue d'en haut. Le plus étroit est aussi plat que la vue de la bataille, si bien que F8 passe de l'une à l'autre sans que rien ne bouge ; plus large montre plus de perspective (70 degrés est l'ancien aspect).", "Wie weit das Objektiv der 3D-Ansicht von oben ist. Das engste wirkt so flach wie die Schlachtansicht, sodass F8 ohne Verschiebung zwischen beiden wechselt; weiter zeigt mehr Perspektive (70 Grad ist das alte Aussehen).", "Quanto è largo l'obiettivo della vista 3D dall'alto. Il più stretto appare piatto come la vista della battaglia, così F8 passa dall'una all'altra senza che nulla si sposti; più largo mostra più prospettiva (70 gradi è l'aspetto precedente).", "Lo ancha que es la lente de la vista 3D desde arriba. La más estrecha se ve tan plana como la vista de la batalla, así que F8 cambia entre ambas sin que nada se mueva; más ancha muestra más perspectiva (70 grados es el aspecto anterior)." } },
         { MmRow, { "3D middle mouse rotation", "Rotation 3D au bouton du milieu", "3D-Drehen mit der mittleren Maustaste", "Rotazione 3D con il tasto centrale", "Rotación 3D con el botón central" } },
         { MmTip, { "On: in the 3D view from above, holding the middle mouse button and moving the mouse turns the view round the point under the pointer (left and right) and tilts it (up and down). Off: the middle button does nothing there; turn and tilt with the keys instead.", "Activé : dans la vue 3D vue d'en haut, maintenir le bouton du milieu et bouger la souris fait tourner la vue autour du point sous le pointeur (gauche et droite) et l'incline (haut et bas). Désactivé : le bouton du milieu n'y fait rien ; tournez et inclinez avec les touches.", "An: In der 3D-Ansicht von oben dreht das Bewegen der Maus bei gedrückter mittlerer Taste die Ansicht um den Punkt unter dem Zeiger (links und rechts) und neigt sie (hoch und runter). Aus: Die mittlere Taste tut dort nichts; drehen und neigen Sie mit den Tasten.", "Attivo: nella vista 3D dall'alto, tenendo premuto il tasto centrale e muovendo il mouse la vista ruota attorno al punto sotto il puntatore (sinistra e destra) e si inclina (su e giù). Disattivo: il tasto centrale non fa nulla; ruotate e inclinate con i tasti.", "Activado: en la vista 3D desde arriba, mantener pulsado el botón central y mover el ratón gira la vista alrededor del punto bajo el puntero (izquierda y derecha) y la inclina (arriba y abajo). Desactivado: el botón central no hace nada allí; gire e incline con las teclas." } },
+        { SmRow, { "3D smoothing: %s", "Lissage 3D : %s", "3D-Glättung: %s", "Levigatura 3D: %s", "Suavizado 3D: %s" } },
+        { SmOff, { "off", "désactivé", "aus", "disattivata", "desactivado" } },
+        { SmLow, { "slight", "léger", "leicht", "lieve", "ligero" } },
+        { SmHigh, { "more", "plus fort", "stärker", "maggiore", "mayor" } },
+        { SmTip, { "Units and buildings in the 3D view rounded a little: each triangle split into curved ones where two faces meet at the smoothing angle or less. Sharper edges stay sharp.",
+                   "Les unités et les bâtiments de la vue 3D sont un peu arrondis : chaque triangle est divisé en triangles courbes là où deux faces se rejoignent à l'angle de lissage ou moins. Les arêtes plus vives restent vives.",
+                   "Einheiten und Gebäude in der 3D-Ansicht werden leicht gerundet: jedes Dreieck wird in gewölbte geteilt, wo zwei Flächen im Glättungswinkel oder weniger zusammentreffen. Schärfere Kanten bleiben scharf.",
+                   "Unità ed edifici nella vista 3D leggermente arrotondati: ogni triangolo è diviso in triangoli curvi dove due facce si incontrano con l'angolo di levigatura o meno. Gli spigoli più netti restano netti.",
+                   "Las unidades y los edificios de la vista 3D se redondean un poco: cada triángulo se divide en triángulos curvos donde dos caras se unen con el ángulo de suavizado o menos. Las aristas más vivas siguen vivas." } },
+        { SaRow, { "3D smoothing angle: %s", "Angle de lissage 3D : %s", "3D-Glättungswinkel: %s", "Angolo di levigatura 3D: %s", "Ángulo de suavizado 3D: %s" } },
+        { SaTip, { "The sharpest bend that 3D smoothing rounds. 35.3 degrees rounds only gentle curves; higher rounds more edges, and shapes look softer. Right angles stay sharp. Does nothing while smoothing is off.",
+                   "Le pli le plus marqué que le lissage 3D arrondit. À 35,3 degrés, seules les courbes douces sont arrondies ; plus haut, davantage d'arêtes le sont et les formes paraissent plus souples. Les angles droits restent vifs. Sans effet quand le lissage est désactivé.",
+                   "Der schärfste Knick, den die 3D-Glättung rundet. 35,3 Grad rundet nur sanfte Kurven; höhere Werte runden mehr Kanten, und die Formen wirken weicher. Rechte Winkel bleiben scharf. Ohne Wirkung, solange die Glättung aus ist.",
+                   "La piega più netta che la levigatura 3D arrotonda. A 35,3 gradi si arrotondano solo le curve dolci; valori più alti arrotondano più spigoli e le forme risultano più morbide. Gli angoli retti restano netti. Non ha effetto se la levigatura è disattivata.",
+                   "El pliegue más marcado que redondea el suavizado 3D. Con 35,3 grados solo se redondean las curvas suaves; un valor mayor redondea más aristas y las formas se ven más blandas. Los ángulos rectos siguen vivos. No hace nada con el suavizado desactivado." } },
+        { SfRow, { "ScaleFX upscaling: %s", "Agrandissement ScaleFX : %s", "ScaleFX-Hochskalierung: %s", "Ingrandimento ScaleFX: %s", "Escalado ScaleFX: %s" } },
+        { SfTip, { "ScaleFX smooths graphics only where the game draws them bigger than standard: Menu scale or HUD scale above 100%, or a zoomed-in map or battle. At their normal size they stay pixel for pixel.",
+                   "ScaleFX lisse les graphismes seulement quand le jeu les dessine plus grands que la normale : échelle des menus ou de l'interface au-dessus de 100 %, ou carte ou bataille zoomée. À leur taille normale, ils restent au pixel près.",
+                   "ScaleFX glättet Grafiken nur dort, wo das Spiel sie größer als normal zeichnet: Menü- oder HUD-Größe über 100 % oder eine herangezoomte Karte oder Schlacht. In normaler Größe bleiben sie pixelgenau.",
+                   "ScaleFX ammorbidisce la grafica solo dove il gioco la disegna più grande del normale: scala di menu o interfaccia oltre il 100%, oppure mappa o battaglia ingrandita. A grandezza normale resta identica al pixel.",
+                   "ScaleFX suaviza los gráficos solo donde el juego los dibuja más grandes de lo normal: escala de menús o de la interfaz por encima del 100 %, o mapa o batalla con zoom. A tamaño normal quedan píxel a píxel." } },
+        { DdRow, { "Dedithering: %s", "Détramage : %s", "Entrasterung: %s", "Rimozione del dithering: %s", "Quitar tramado: %s" } },
+        { DdLight, { "light", "léger", "leicht", "lieve", "ligero" } },
+        { DdStrong, { "strong", "fort", "stark", "forte", "fuerte" } },
+        { DdTip, { "Smooths the dotted shading of the game's pictures, leaving outlines and lettering. Strong also washes out more of the fine detail. Works with ScaleFX upscaling or without it.",
+                   "Lisse les ombrages en pointillés des images du jeu, sans toucher aux contours ni au texte. « Fort » efface aussi davantage de détails fins. Fonctionne avec ou sans l'agrandissement ScaleFX.",
+                   "Glättet die gepunkteten Schattierungen in den Bildern des Spiels und lässt Umrisse und Schrift. \"Stark\" verwischt auch mehr feine Details. Funktioniert mit oder ohne ScaleFX-Hochskalierung.",
+                   "Ammorbidisce le sfumature a puntini delle immagini del gioco, lasciando contorni e scritte. \"Forte\" attenua anche più dettagli fini. Funziona con o senza l'ingrandimento ScaleFX.",
+                   "Suaviza el sombreado de puntos de las imágenes del juego sin tocar contornos ni letras. «Fuerte» también borra más detalles finos. Funciona con o sin el escalado ScaleFX." } },
+        { V3Menu, { "3D view", "Vue 3D", "3D-Ansicht", "Vista 3D", "Vista 3D" } },
+        { FxRow, { "3D effects: %s", "Effets 3D : %s", "3D-Effekte: %s", "Effetti 3D: %s", "Efectos 3D: %s" } },
+        { FxOff, { "off", "désactivés", "aus", "disattivati", "desactivados" } },
+        { FxOver, { "added", "ajoutés", "zusätzlich", "aggiunti", "añadidos" } },
+        { FxInPlace, { "replacing", "à la place", "ersetzend", "sostitutivi", "sustitutivos" } },
+        { FxTip, { "Shader effects for each weapon and explosion in the 3D view: heat rays with a rippling haze, lightning, tracers, muzzle flashes, shell trails, shock waves and coloured light. Added: drawn over the original's pictures. Replacing: drawn in their place. Needs a graphics card.", "Effets graphiques pour chaque arme et explosion dans la vue 3D : rayons ardents avec air ondulant, éclairs, balles traçantes, lueurs de tir, traînées d'obus, ondes de choc et lumière colorée. Ajoutés : par-dessus les images d'origine. À la place : au lieu d'elles. Nécessite une carte graphique.", "Shader-Effekte für jede Waffe und Explosion in der 3D-Ansicht: Hitzestrahlen mit flimmernder Luft, Blitze, Leuchtspuren, Mündungsfeuer, Granatenschweife, Druckwellen und farbiges Licht. Zusätzlich: über den Originalbildern. Ersetzend: an ihrer Stelle. Benötigt eine Grafikkarte.", "Effetti grafici per ogni arma ed esplosione nella vista 3D: raggi ardenti con aria tremolante, fulmini, traccianti, vampe, scie di proiettili, onde d'urto e luci colorate. Aggiunti: sopra le immagini originali. Sostitutivi: al loro posto. Serve una scheda grafica.", "Efectos gráficos para cada arma y explosión en la vista 3D: rayos ardientes con aire ondulante, relámpagos, trazadoras, fogonazos, estelas de proyectiles, ondas de choque y luz de color. Añadidos: sobre las imágenes originales. Sustitutivos: en su lugar. Requiere una tarjeta gráfica." } },
         { MpSides0, { "as the original", "comme l'original", "wie das Original", "come l'originale", "como el original" } },
         { MpSides1, { "even", "égaux", "gleich", "pari", "iguales" } },
         { MpSides2, { "Humans +10%", "Humains +10 %", "Menschen +10 %", "Umani +10%", "Humanos +10 %" } },
@@ -1726,6 +1769,13 @@ namespace wow::enginetext
             "Die Gebäude eines Baufahrzeugs können aus der Bauliste der Kriegskarte bestellt werden: jedes kommt auf einen freien vorgesehenen Platz im Sektor.",
             "Gli edifici di un veicolo da costruzione si possono ordinare dalla lista di costruzione della mappa di guerra: ognuno va su un posto previsto libero del settore.",
             "Los edificios de un vehículo de construcción pueden encargarse desde la lista de construcción del mapa de guerra: cada uno va a un sitio previsto libre del sector." } },
+        { CtRow, { "More computer turrets", "Plus de tourelles pour l'ordinateur", "Mehr Computergeschütze", "Più torrette del computer", "Más torretas del ordenador" } },
+        { CtTip, {
+            "The computer can put extra turrets round its buildings, once its planned turret sites are full.",
+            "L'ordinateur peut ajouter des tourelles autour de ses bâtiments, une fois ses emplacements prévus occupés.",
+            "Der Computer kann zusätzliche Geschütze um seine Gebäude stellen, wenn seine geplanten Plätze belegt sind.",
+            "Il computer può mettere altre torrette intorno ai suoi edifici, quando i posti previsti sono occupati.",
+            "El ordenador puede poner más torretas alrededor de sus edificios cuando los sitios previstos están ocupados." } },
         { NoFreeSite, { "No free preset slots available, they have to be placed manually.", "Aucun emplacement prévu libre : il faut les placer à la main.", "Keine freien vorgesehenen Plätze: Sie müssen von Hand platziert werden.", "Nessun posto previsto libero: vanno piazzati a mano.", "No hay sitios previstos libres: hay que colocarlos a mano." } },
         { SaveUnreadable, { "This campaign couldn't be read", "Impossible de lire cette campagne", "Dieser Feldzug konnte nicht gelesen werden", "Impossibile leggere questa campagna", "No se pudo leer esta campaña" } },
         { NextCampaigns, { "Next Campaigns", "Campagnes suivantes", "Weitere Feldzüge", "Campagne successive", "Campañas siguientes" } },
@@ -1755,6 +1805,7 @@ namespace wow::enginetext
             "Die Größe der Menüs, bis sie den Bildschirm füllen: 200 % verdoppelt jedes Pixel.",
             "La dimensione dei menu, fin dove lo schermo lo permette: 200% raddoppia ogni pixel.",
             "El tamaño de los menús, hasta lo que cabe en la pantalla: 200 % duplica cada píxel." } },
+        { SnUnitSpeech, { "Unit Speech", "Voix des unités", "Einheitensprache", "Voci delle unità", "Voces de las unidades" } },
     };
 
     // (update 347) the engine's own string for a game string (TEXT.ojd) some copies of the game lack: 0x534, the

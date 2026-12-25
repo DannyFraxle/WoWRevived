@@ -19,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "src", "platform", "shaders", "Walk3D.hlsl")
 OUT = os.path.join(ROOT, "src", "platform", "shaders", "Walk3DShaders.h")
+# ([Modern] "3D effects") the effects drawn over the scene
+FX = os.path.join(ROOT, "src", "platform", "shaders", "Fx3D.hlsl")
 
 STAGES = [
     # name, profile, entry, defines
@@ -29,11 +31,15 @@ STAGES = [
     # (step 2) the picture shown in the window: the canvas over the 3D view
     ("CompositeVertex", "vs_6_0", "VsMain", ["VERTEX", "COMPOSITE"]),
     ("CompositeFragment", "ps_6_0", "PsMain", ["FRAGMENT", "COMPOSITE"]),
+    ("FxSceneVertex", "vs_6_0", "VsMain", ["VERTEX", "SCENE"], FX),
+    ("FxSceneFragment", "ps_6_0", "PsMain", ["FRAGMENT", "SCENE"], FX),
+    ("FxQuadVertex", "vs_6_0", "VsMain", ["VERTEX"], FX),
+    ("FxQuadFragment", "ps_6_0", "PsMain", ["FRAGMENT"], FX),
 ]
 
 
-def compile_one(dxc, profile, entry, defines, spirv, out):
-    args = [dxc, "-T", profile, "-E", entry, "-O3", "-Fo", out, SRC]
+def compile_one(dxc, profile, entry, defines, spirv, out, src):
+    args = [dxc, "-T", profile, "-E", entry, "-O3", "-Fo", out, src]
     for d in defines:
         args[1:1] = ["-D", d]
     if spirv:
@@ -59,12 +65,12 @@ def main():
     a = p.parse_args()
     parts = []
     with tempfile.TemporaryDirectory() as tmp:
-        for stage, profile, entry, define in STAGES:
+        for stage, profile, entry, define, *src in STAGES:
             for fmt, spirv in (("Spirv", True), ("Dxil", False)):
-                data = compile_one(a.dxc, profile, entry, define, spirv, os.path.join(tmp, f"{stage}{fmt}.bin"))
+                data = compile_one(a.dxc, profile, entry, define, spirv, os.path.join(tmp, f"{stage}{fmt}.bin"), src[0] if src else SRC)
                 parts.append(array(f"{stage}{fmt}", data))
                 print(f"{stage} {fmt}: {len(data)} bytes")
-    text = ("// Made by tools/build_shaders.py from Walk3D.hlsl: don't edit, run it again.\n"
+    text = ("// Made by tools/build_shaders.py from Walk3D.hlsl and Fx3D.hlsl: don't edit, run it again.\n"
             "#pragma once\n\nnamespace wow::gpu3d::shaders\n{\n" + "\n".join(parts) + "\n}\n")
     with open(OUT, "w", newline="\n") as f:
         f.write(text)

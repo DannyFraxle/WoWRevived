@@ -592,6 +592,10 @@ each face's light to its first point (the table, byte_59F768, is shared and kept
 A face is drawn when its screen winding is negative, with its material (255 none), its corners in the order
 first, third, second, and flat when its three lights agree or the piece isn't smooth.
 
+MODERN (the owner: "the vehicle headlights make other objects too bright"): a vehicle's headlight lights the models at
+`[Game] "Headlight Glare"` (0.4) of that level; 1, or Original Display Settings, as the original. The ground's pools,
+the lamps, the fires and the flashes are unchanged.
+
 *Provisional*: the triangle filler. The game's (0x456DD0, 48 span routines: textured with gouraud through
 `shade[level x 256 + texel]`, the level the light's top six bits) isn't traced; the engine fills an affine
 textured triangle shaded the same way, refusing ones taller than 250 rows as the game does. The rotation is

@@ -7,8 +7,9 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_ARCHITECTURES)
 endif()
 
 # The version, for the programs (Version.h) and the release (tools/make_release.py reads it from here).
-# Change it only here.
+# Change it only here (the suffix too: CMake's VERSION takes numbers only).
 project(WoWEngine VERSION 0.3.5 LANGUAGES C CXX)
+set(WOWENGINE_VERSION_SUFFIX ".3D")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -93,6 +94,10 @@ add_library(wowcore STATIC
     third_party/dr_flac.c
     src/core/WofMesh.cpp
     src/core/Raster3D.cpp
+    src/core/Smooth3D.cpp
+    src/core/ScaleFx.cpp
+    src/core/Dedither.cpp
+    src/core/SharpMask.cpp
     src/core/IobMaker.cpp
     src/core/IobMesh.cpp
     third_party/cgltf.c
@@ -165,6 +170,8 @@ if(WOW_BUILD_TESTS)
         tests/SkirmishTests.cpp
         tests/HooksTests.cpp
         tests/SceneryTests.cpp
+        tests/SmoothTests.cpp
+        tests/ScaleFxTests.cpp
     )
     target_link_libraries(wowtests PRIVATE wowcore wowinstall)     # (round 558: the install's playlist)
     target_include_directories(wowtests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../WoWPatches/Common)
@@ -245,6 +252,7 @@ if(TARGET SDL3::SDL3)
         src/battlemap/Driving.cpp
         src/battlemap/Routes.cpp
         src/battlemap/Walk.cpp
+        src/battlemap/WalkFx.cpp
         src/frontend/Colours.cpp
         src/frontend/TextColours.cpp
         src/frontend/MadeIcons.cpp

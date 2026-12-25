@@ -94,6 +94,12 @@ of which the scene's making on the CPU is 11 ms, the GPU 4 ms and the read back 
 WOWENGINE_WALK_COMPARE draws the software's picture as well and logs the difference, WOWENGINE_GPU_DRIVER picks
 the driver (vulkan, direct3d12).
 
+**Only what's in view**: each group of the kept scene is held as runs of triangles with a box round each (a square of
+the map up to 512 units across; the ground is added a tile at a time), and a run wholly outside the camera's view or
+past the reach isn't drawn (Gpu3D.cpp Bound / Seen). Runs keep the order they were added in, so the picture is
+unchanged: two camera views of a skirmish, 320 frames each, matched pixel for pixel with it off, and about 807,000
+triangles a frame became 59,000-80,000. WOWENGINE_WALK_NOCULL draws everything, to compare.
+
 **At the monitor's rate (V034-PLAN.md 4.3, step 2)**: the scene stays on the card in the world's own units, in two
 layers: Static (the ground, the buildings and scenery, sent again only when one of them goes) and Dynamic (the units
 and effects, sent again at each update of the running battle). The camera goes each frame as the shaders' uniforms;
@@ -337,6 +343,21 @@ overlap no darker); a battle's frame 0.006% of pixels apart; about 128 frames a 
 - *Anisotropic filtering*: [Modern] "3D anisotropic filtering" (0 off, 2-16), in the options menu after "3D
   Battleview": the shader's samples spread along each pixel's footprint (Walk3D.hlsl Taps). The 2 x 2 supersampling
   is the antialiasing, always on.
+- *The effects*: [Modern] "3D effects" (0 off, the default; 1 over the original's pictures; 2 in their place), in the
+  options menu after the lens, taken at once. Each weapon has its own look (WalkFx.cpp WeaponLook): heat, UV and
+  X-rays, lightning, glue, mind weapons, freeze, tracers and flak, muzzle flashes, shell and canister trails; the
+  explosions glow, spark, ring and light the ground round them, and hot air ripples. shaders/Fx3D.hlsl draws them
+  over the GPU's scene, so the option draws the 3D view on the graphics card; with no card there are none. A look
+  only: the battle is the same with it on or off.
+- *Smoothing (the owner: "tesselate the objects and units slightly with angles of 35.3 or under")*: [Modern] "3D
+  smoothing" (0 off, the default; 1 slight, each model triangle in 4; 2 more, in 9), in the options menu after the
+  effects, taken at once. core/Smooth3D: PN triangles. An edge whose faces bend by the angle or less is rounded;
+  sharper edges stay, though an outline (a rim, a wheel) that turns that much or less at each corner rounds too. The
+  angle is [Modern] "3D smoothing angle" (the owner: "chosen from a range"), 35.3 (the default) to 89.9, the slider
+  under the smoothing's: right angles stay sharp at any.
+  Faces lying over one another (markings) stay flat, and no corner moves. Units and building meshes alike
+  (BattleMap::WalkSmooth); the pictures (trees), the ground and the shadows are as before. A look only. It draws up
+  to 4 or 9 times the model triangles (sector 12's skirmish: 15,000 faces off, 115,000 at "more").
 - *The lens from above*: [Modern] "3D lens" (default 8, 2-90 degrees), in the options menu after the filtering, taken
   at once. 8 is the battle's own view's (OriginalPose), so F8 goes between the two with nothing moving and the view
   from above has the 2D's flat look; the old look was 70. CurrentPose keeps the size at the middle (its scale) at any
@@ -357,6 +378,13 @@ overlap no darker); a battle's frame 0.006% of pixels apart; about 128 frames a 
   view never drew (WalkModels(-1) now does, with the units). The crossing itself worked: with nothing drawn, the
   river was clicked. A click on a bridge in 3D is on its deck (WalkPick), and over its span is its end nearer the
   click (WalkMouse: the battle sends a move to the nearest vertex a group can stand on, from mid-river a bank).
+- *Bridges drawn over the units beside them* (the owner: "bridge objects seem to overlap the larger units"): a
+  segment was an object, drawn over another by the battle's order, so one with the nearer key covered a big unit
+  standing just behind it. A bridge's faces are now drawn with the ground, by depth alone (ModelFace::deck), pushed
+  back 4 units (DeckSink) so what stands on the deck isn't lost in it.
+- *Gun turrets wobbling on a moving unit* (the owner): a turret is a model of its own, posed at a whole world point
+  (the hull's rounded point, or its offset cut to whole units), and only the unit's fraction was added to it. The 3D
+  view now moves each part to where the unrounded hull holds it (WalkPartShift), its shadow too.
 - *Buildings too badly fitted*: a model whose fit is too far from its picture (IobMesh::ok false: some London
   terraces, the Houses of Parliament and its tower, the Abbey, the timber yard) was its picture standing flat; it is a
   box now (BoxIobMesh): its front's foot at the picture's bottom, its plan centred on its ground point (within about
@@ -389,6 +417,10 @@ overlap no darker); a battle's frame 0.006% of pixels apart; about 128 frames a 
   own picture (and its shadow: a darker copy of it); a pixel of the thing that happened to be the ground's colour, or
   darker like it, was cut out. One left out with the thing's pixels within 4 on both sides (across, or up and down)
   is put back as drawn (WalkKeep): the holes filled, the shadow beside it still left out.
+- *Half of the Houses of Parliament missing, factories cut up*: a unit's building with a part that has no faces to
+  fit is drawn as one picture, and that was taken in the usual 320 x 384 box, smaller than the biggest buildings. The
+  box now grows to hold all of the unit's models' pictures. Such a building is drawn as its picture too when a part
+  would be a box (a terrace's stand-in, which stretches a building's part out of shape).
 - For checks: WOWENGINE_ORBIT="x,y,dist,tilt,angle" places the view from above; WOWENGINE_WALK_COMPARE=soft shows the
   software's picture; WOWENGINE_WALK_WHY logs the building meshes' lean and the beams drawn.
 - *Buildings not where the battle's view has them (the owner: "the buildings don't align the same between the 2d and
@@ -472,3 +504,8 @@ overlap no darker); a battle's frame 0.006% of pixels apart; about 128 frames a 
   after the 3d settings")*: [Modern] "3D middle mouse rotation" (1, the default: as before; 0: the middle button
   does nothing in the 3D view from above, the keys still turn and tilt it), a tickbox in Display Settings after
   "3D lens from above", taken at once by a battle open behind the menu (BattleMap::SetMiddleTurn3D).
+
+**The 3D options' own menu (the owner: "its getting too cluttered in the main graphics settings")**: Display Settings
+has one "3D view" button (FrontEnd::View3DMenu, command 0x90C9). On it: 3D Battleview, anisotropic filtering, lens,
+effects, smoothing, middle mouse rotation, Watch in 3D and Ride cameras. Where the notes above say Display Settings
+or the options menu for one of these, it is on this menu now.
